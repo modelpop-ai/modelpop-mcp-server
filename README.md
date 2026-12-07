@@ -1,5 +1,7 @@
 # ModelPop AI MCP Server (`modelpop-mcp-server`)
 
+[![ModelPop AI MCP Server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server)
+
 Official **Model Context Protocol (MCP)** server for **[ModelPop AI](https://modelpop.dev)** — give **Claude Code**, **Cursor**, **Windsurf**, **Cline**, and **Claude Desktop** native tools to generate **Midjourney V8.2 / V7 (no Discord)**, **GPT Image 2.6**, **NanoBanana Pro**, **Grok Imagine Video 1.5**, and **Wan 3.0** directly inside your AI coding agent or chat workspace.
 
 - **One API key, prepaid USD pay-as-you-go** (`$0` monthly subscription, `0%` platform top-up fee, non-expiring credits)
