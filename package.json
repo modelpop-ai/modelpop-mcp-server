@@ -1,14 +1,15 @@
 {
   "name": "modelpop-mcp-server",
-  "version": "1.0.0",
-  "description": "Official Model Context Protocol (MCP) server for ModelPop AI — generate Midjourney V8.2/V7 (no Discord), GPT Image 2.6, NanoBanana Pro, Seedance 2.5, Wan 3.0 & Grok Video directly from Claude Code, Cursor, Windsurf, and Claude Desktop.",
+  "version": "1.1.0",
+  "description": "Official Model Context Protocol (MCP) server for ModelPop AI — dynamic access to HappyWan (Wan 4), Seedance 2.5, MiniMax H3, Midjourney V8.2/V7 (no Discord), GPT Image 2.6, NanoBanana Pro, Wan 3.0, Grok Video & every newly added ModelPop model from Claude Code, Cursor, Windsurf, and Claude Desktop.",
   "type": "module",
   "main": "src/index.mjs",
   "bin": {
     "modelpop-mcp-server": "src/index.mjs"
   },
   "scripts": {
-    "start": "node src/index.mjs"
+    "start": "node src/index.mjs",
+    "test": "node --test test/server.test.mjs"
   },
   "keywords": [
     "mcp",
@@ -16,6 +17,9 @@
     "model-context-protocol",
     "modelpop",
     "ai-api",
+    "happywan",
+    "wan-4",
+    "minimax-h3",
     "midjourney-api",
     "video-generation",
     "image-generation",
