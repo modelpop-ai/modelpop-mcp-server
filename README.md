@@ -2,6 +2,8 @@
 
 [![ModelPop AI MCP Server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server) [![npm version](https://img.shields.io/npm/v/modelpop-mcp-server.svg)](https://www.npmjs.com/package/modelpop-mcp-server)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-modelpop-ai-modelpop-mcp-server-7a07c7a8/badge.svg)](https://www.tensorblock.co/mcp/servers/github-modelpop-ai-modelpop-mcp-server-7a07c7a8)
+
 Official **Model Context Protocol (MCP)** server for **[ModelPop AI](https://modelpop.dev)** (published on **[npm](https://www.npmjs.com/package/modelpop-mcp-server)** & **[Official MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=modelpop)** as `io.github.modelpop-ai/modelpop-mcp-server`) — give **Claude Code**, **Cursor**, **Windsurf**, **Cline**, and **Claude Desktop** dynamic native tools to call **Google Nano Banana 3 (`nano-banana-3` 1K/2K/4K, transparency & 14-ref edits)**, **Alibaba HappyWan (Wan 4)**, **Midjourney V8.2 / V7 (no Discord)**, **Seedance 2.5 / 2.0**, **MiniMax H3 / H3-Max**, **GPT Image 2.6**, **NanoBanana Pro / 2.1**, **Seedream 5.5**, **Grok Imagine Video 1.5**, **Wan 3.0 / Prime**, and **every newly added model** automatically via live catalog discovery.
 
 - **Future-proof dynamic model routing (`v1.1.0`)**: `modelpop_generate_video` and `modelpop_generate_image` accept any model ID returned by `modelpop_list_models` (no hardcoded closed allowlist), with automatic unified `/v1/videos` submission & polling (`GET /v1/videos/{task_id}` and `GET /generations/{task_id}`).
