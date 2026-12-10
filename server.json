@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.modelpop-ai/modelpop-mcp-server",
+  "title": "ModelPop AI MCP Server",
+  "description": "Official ModelPop AI MCP Server: dynamic video & image generation (HappyWan Wan 4, Seedance 2.5, MiniMax H3, Midjourney V8.2/V7 no Discord, GPT Image 2.6, NanoBanana Pro) with live /api/pricing & automatic $0 failure refunds.",
+  "websiteUrl": "https://modelpop.dev",
+  "repository": {
+    "url": "https://github.com/modelpop-ai/modelpop-mcp-server",
+    "source": "github"
+  },
+  "version": "1.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "modelpop-mcp-server",
+      "version": "1.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "MODELPOP_API_KEY",
+          "description": "Your ModelPop AI API key (create at https://modelpop.dev). Required for generation tools; optional for read-only modelpop_list_models.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "MODELPOP_BASE_URL",
+          "description": "Optional API base URL override (default: https://modelpop.dev).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}
