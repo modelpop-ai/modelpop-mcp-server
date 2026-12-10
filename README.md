@@ -23,9 +23,42 @@ Official **Model Context Protocol (MCP)** server for **[ModelPop AI](https://mod
 
 ---
 
-## Quickstart (Zero-Clone 1-Line `npx` via npm)
+## Quickstart
 
-### 1. Configure in Claude Code (Fastest)
+### Option A (Fastest · Zero-Install Hosted Streamable HTTP MCP)
+
+Connect directly to ModelPop's hosted remote MCP endpoint (**`https://modelpop.dev/mcp`**, MCP `2025-03-26` Streamable HTTP) — **no `npm`, `npx`, Node.js, or local clone required**:
+
+#### Claude Code (1-Line Remote HTTP)
+
+```bash
+claude mcp add --transport http modelpop https://modelpop.dev/mcp \
+  --header "Authorization: Bearer sk-your-modelpop-key"
+```
+
+#### Cursor / Windsurf / Cline (`mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "modelpop": {
+      "url": "https://modelpop.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer sk-your-modelpop-key"
+      }
+    }
+  }
+}
+```
+
+- **Machine-Readable MCP Discovery Manifest:** [`https://modelpop.dev/.well-known/mcp.json`](https://modelpop.dev/.well-known/mcp.json)
+- *(No API key is required to test `initialize`, `tools/list`, or `modelpop_list_models`.)*
+
+---
+
+### Option B (Local `stdio` via 1-Line `npx`)
+
+#### 1. Configure in Claude Code
 
 ```bash
 claude mcp add modelpop \
@@ -33,7 +66,7 @@ claude mcp add modelpop \
   -- npx -y modelpop-mcp-server
 ```
 
-### 2. Configure in Cursor / Windsurf / Claude Desktop (`mcp.json`)
+#### 2. Configure in Cursor / Windsurf / Claude Desktop (`mcp.json`)
 
 ```json
 {
@@ -63,7 +96,10 @@ claude mcp add modelpop \
 ## Links
 
 - **Website & Web AI Studio:** [https://modelpop.dev](https://modelpop.dev)
+- **Hosted Remote Streamable HTTP MCP:** [https://modelpop.dev/mcp](https://modelpop.dev/mcp) ([discovery manifest](https://modelpop.dev/.well-known/mcp.json))
+- **Interactive API Cost & Savings Calculator:** [https://modelpop.dev/calculator](https://modelpop.dev/calculator)
 - **Live Pricing & Model Catalog:** [https://modelpop.dev/pricing](https://modelpop.dev/pricing)
+- **Engineering Guides & RSS 2.0 Feed:** [https://modelpop.dev/blog](https://modelpop.dev/blog) · [https://modelpop.dev/rss.xml](https://modelpop.dev/rss.xml)
 - **Nano Banana 3 Pricing Audit ($0.019 1K/2K · $0.024 4K):** [https://modelpop.dev/blog/nano-banana-3-api-pricing-comparison-guide-2026](https://modelpop.dev/blog/nano-banana-3-api-pricing-comparison-guide-2026)
 - **HappyWan (Wan 4) vs Seedance 2.5 Audit:** [https://modelpop.dev/blog/happywan-vs-seedance-2-5-video-api-pricing-comparison-2026](https://modelpop.dev/blog/happywan-vs-seedance-2-5-video-api-pricing-comparison-2026)
 - **API Examples, Cost Calculator & n8n Workflows:** [modelpop-ai/modelpop-examples](https://github.com/modelpop-ai/modelpop-examples)

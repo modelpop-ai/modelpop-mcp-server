@@ -9,6 +9,20 @@
     "source": "github"
   },
   "version": "1.1.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://modelpop.dev/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer <MODELPOP_API_KEY> (optional for read-only modelpop_list_models; required for generation tools)",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",
