@@ -1,6 +1,6 @@
 # ModelPop AI MCP Server (`modelpop-mcp-server` v1.1.0)
 
-[![ModelPop AI MCP Server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server)
+[![ModelPop AI MCP Server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server) [![npm version](https://img.shields.io/npm/v/modelpop-mcp-server.svg)](https://www.npmjs.com/package/modelpop-mcp-server)
 
 Official **Model Context Protocol (MCP)** server for **[ModelPop AI](https://modelpop.dev)** — give **Claude Code**, **Cursor**, **Windsurf**, **Cline**, and **Claude Desktop** dynamic native tools to call **Alibaba HappyWan (Wan 4)**, **Midjourney V8.2 / V7 (no Discord)**, **Seedance 2.5 / 2.0**, **MiniMax H3 / H3-Max**, **GPT Image 2.6**, **NanoBanana Pro / 2.1**, **Seedream 5.5**, **Grok Imagine Video 1.5**, **Wan 3.0 / Prime**, and **every newly added model** automatically via live catalog discovery.
 
@@ -23,32 +23,24 @@ Official **Model Context Protocol (MCP)** server for **[ModelPop AI](https://mod
 
 ---
 
-## Quickstart
+## Quickstart (Zero-Clone 1-Line `npx` via npm)
 
-### 1. Clone & Install
-
-```bash
-git clone https://github.com/modelpop-ai/modelpop-mcp-server.git
-cd modelpop-mcp-server
-npm install
-```
-
-### 2. Configure in Claude Code
+### 1. Configure in Claude Code (Fastest)
 
 ```bash
 claude mcp add modelpop \
   -e MODELPOP_API_KEY="sk-your-modelpop-key" \
-  -- node /absolute/path/to/modelpop-mcp-server/src/index.mjs
+  -- npx -y modelpop-mcp-server
 ```
 
-### 3. Configure in Cursor / Windsurf / Claude Desktop (`mcp.json`)
+### 2. Configure in Cursor / Windsurf / Claude Desktop (`mcp.json`)
 
 ```json
 {
   "mcpServers": {
     "modelpop": {
-      "command": "node",
-      "args": ["/absolute/path/to/modelpop-mcp-server/src/index.mjs"],
+      "command": "npx",
+      "args": ["-y", "modelpop-mcp-server"],
       "env": {
         "MODELPOP_API_KEY": "sk-your-modelpop-key"
       }
@@ -56,6 +48,8 @@ claude mcp add modelpop \
   }
 }
 ```
+
+*(Prefer running from source? `git clone https://github.com/modelpop-ai/modelpop-mcp-server.git && cd modelpop-mcp-server && npm install` and point `command` to `node /absolute/path/to/modelpop-mcp-server/src/index.mjs`.)*
 
 ### 4. Example Prompts to Try
 
