@@ -1,4 +1,4 @@
-# ModelPop AI MCP Server (`modelpop-mcp-server` v1.1.0)
+# ModelPop AI MCP Server (`modelpop-mcp-server` v1.1.1)
 
 [![ModelPop AI MCP Server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server) [![npm version](https://img.shields.io/npm/v/modelpop-mcp-server.svg)](https://www.npmjs.com/package/modelpop-mcp-server) [![M8ven Verified](https://m8ven.ai/badge/mcp/modelpop-ai-modelpop-mcp-server-347hcm?variant=verified&v=a91686d62cfec2aa1432c5c389fd42a9)](https://m8ven.ai/mcp/modelpop-ai-modelpop-mcp-server-347hcm?s=readme) [![ModelPop AI MCP on mcprush](https://mcprush.com/badge/modelpop-ai-mcp/score.svg)](https://mcprush.com/to/modelpop-ai-mcp?ref=badge) [![ModelPop AI MCP Server — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-modelpop-ai-modelpop-mcp-server?utm_source=badge) [![Modelpop Mcp Server on AI Agents Listing](https://aiagentslisting.com/modelpop-mcp-server/badge.svg?claim=aa74e1700e933a4250e93d05ae6f224a)](https://aiagentslisting.com/mcp/modelpop-mcp-server)
 
@@ -6,7 +6,7 @@ Official **Model Context Protocol (MCP)** server for **[ModelPop AI](https://mod
 
 - **Future-proof dynamic model routing (`v1.1.0`)**: `modelpop_generate_video` and `modelpop_generate_image` accept any model ID returned by `modelpop_list_models` (no hardcoded closed allowlist), with automatic unified `/v1/videos` submission & polling (`GET /v1/videos/{task_id}` and `GET /generations/{task_id}`).
 - **One API key, prepaid USD pay-as-you-go** (`$0` monthly subscription, `0%` platform top-up fee, non-expiring credits)
-- **Automatic `$0` refund** on failed image or async video tasks — live 30-day delivery & ledger-verified `$0` refund proof at [`modelpop.dev/api/public/reliability`](https://modelpop.dev/api/public/reliability) and [90-day independent monitor](https://modelpop-ai.github.io/status/)
+- **No charge for failed generations (automatic `$0` refund)** on failed image or async video tasks — live 30-day delivery & ledger-verified `$0` refund proof at [`modelpop.dev/api/public/reliability`](https://modelpop.dev/api/public/reliability) and [90-day independent monitor](https://modelpop-ai.github.io/status/)
 - **Curated frontier-only catalog** — live pricing verifiable anytime via [`modelpop.dev/api/pricing`](https://modelpop.dev/api/pricing)
 
 ---
