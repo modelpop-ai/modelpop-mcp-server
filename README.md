@@ -1,4 +1,4 @@
-# ModelPop AI MCP Server (`modelpop-mcp-server` v1.1.1)
+# ModelPop AI MCP Server (`modelpop-mcp-server` v1.1.2)
 
 [![ModelPop AI MCP Server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/modelpop-ai/modelpop-mcp-server) [![npm version](https://img.shields.io/npm/v/modelpop-mcp-server.svg)](https://www.npmjs.com/package/modelpop-mcp-server) [![M8ven Verified](https://m8ven.ai/badge/mcp/modelpop-ai-modelpop-mcp-server-347hcm?variant=verified&v=a91686d62cfec2aa1432c5c389fd42a9)](https://m8ven.ai/mcp/modelpop-ai-modelpop-mcp-server-347hcm?s=readme) [![ModelPop AI MCP on mcprush](https://mcprush.com/badge/modelpop-ai-mcp/score.svg)](https://mcprush.com/to/modelpop-ai-mcp?ref=badge) [![ModelPop AI MCP Server — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-modelpop-ai-modelpop-mcp-server?utm_source=badge) [![Modelpop Mcp Server on AI Agents Listing](https://aiagentslisting.com/modelpop-mcp-server/badge.svg?claim=aa74e1700e933a4250e93d05ae6f224a)](https://aiagentslisting.com/mcp/modelpop-mcp-server)
 

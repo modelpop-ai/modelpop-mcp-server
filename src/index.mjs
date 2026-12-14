@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.1)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.2)
  * ===================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
  * - Live catalog & pricing lookup (GET /api/pricing) — auto-discovers new models
- * - Image generation (/v1/images/generations): GPT Image 2.6, NanoBanana Pro/2.1,
- *   Seedream 5.5, Midjourney V8.2/V7, and any future image model
+ * - Image generation & editing (/v1/images/generations & /v1/images/edits): GPT Image 2.6,
+ *   NanoBanana Pro/2.1/3, Seedream 5.5/5.0pro, Midjourney V8.2/V7, and any future image model
  * - Midjourney REST (No Discord): sync V8.2 (--hd 2K), V7, or async 4-image grid
  * - Unified Async Video (/v1/videos): HappyWan (Wan 4, 2-45s), Seedance 2.5/2.0,
  *   MiniMax H3 / H3-Max, Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
@@ -21,8 +21,56 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.1";
+export const SERVER_VERSION = "1.1.2";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
+
+const ASYNC_MIDJOURNEY_MODELS = new Set([
+  "midjourney-imagine",
+  "midjourney-imagine-fast",
+  "midjourney-imagine-economy",
+]);
+
+const SEEDREAM_SIZES_BY_RESOLUTION = {
+  "1K": {
+    "1:1": "1024x1024",
+    "16:9": "1344x768",
+    "9:16": "768x1344",
+    "4:3": "1152x896",
+    "3:4": "896x1152",
+    "3:2": "1248x832",
+    "2:3": "832x1248",
+  },
+  "1.5K": {
+    "1:1": "1536x1536",
+    "16:9": "2048x1152",
+    "9:16": "1152x2048",
+    "4:3": "1792x1344",
+    "3:4": "1344x1792",
+    "3:2": "1872x1248",
+    "2:3": "1248x1872",
+  },
+  "2K": {
+    "1:1": "2048x2048",
+    "16:9": "2560x1440",
+    "9:16": "1440x2560",
+    "4:3": "2304x1728",
+    "3:4": "1728x2304",
+    "3:2": "2496x1664",
+    "2:3": "1664x2496",
+  },
+};
+
+export function resolveSeedreamSize(size, resolution = "2K", aspectRatio = "") {
+  const cleanSize = String(size || "").trim();
+  if (cleanSize) return cleanSize;
+  let normRes = String(resolution || "").trim().toUpperCase();
+  if (!normRes || normRes === "AUTO" || normRes === "4K" || !SEEDREAM_SIZES_BY_RESOLUTION[normRes]) {
+    normRes = "2K";
+  }
+  const ar = String(aspectRatio || "").trim();
+  if (!ar || ar.toLowerCase() === "auto") return normRes;
+  return SEEDREAM_SIZES_BY_RESOLUTION[normRes][ar] || normRes;
+}
 
 function getApiKey() {
   const key = (process.env.MODELPOP_API_KEY || "").trim();
@@ -69,37 +117,21 @@ export function buildVideoPayload({
   generate_audio,
 }) {
   const cleanModel = String(model || "").trim();
+  const cleanPrompt = String(prompt || "").trim();
+  if (!cleanModel || !cleanPrompt) {
+    throw new Error("Both model and prompt are required.");
+  }
+
   const lower = cleanModel.toLowerCase();
   const isHappyWan = lower === "happywan";
   const isMiniMaxH3 = lower.includes("minimax-h3");
   const isSeedance = lower.includes("seedance") || lower.includes("artsdance");
   const isWan3 = /wan[.-]?[23]/.test(lower);
+  const isGrok = lower.includes("grok");
 
   const effectiveRes = (resolution || "").trim() || defaultVideoResolution(cleanModel);
-  const payload = {
-    model: cleanModel,
-    prompt: String(prompt || "").trim(),
-    duration,
-    seconds: String(duration),
-    resolution: effectiveRes,
-  };
-
-  if (aspect_ratio && aspect_ratio.trim()) {
-    const ar = aspect_ratio.trim();
-    if (isHappyWan || isMiniMaxH3 || isWan3) {
-      payload.ratio = ar;
-    } else {
-      payload.aspect_ratio = ar;
-    }
-  }
-
-  if (typeof generate_audio === "boolean") {
-    if (isHappyWan || isWan3) {
-      payload.audio = generate_audio;
-    } else if (!isMiniMaxH3) {
-      payload.generate_audio = generate_audio;
-    }
-  }
+  const ar = (aspect_ratio || "").trim();
+  const cleanRatio = ar && ar.toLowerCase() !== "auto" ? ar : "";
 
   const refs = Array.isArray(reference_images)
     ? reference_images.map((u) => String(u || "").trim()).filter(Boolean)
@@ -107,17 +139,51 @@ export function buildVideoPayload({
   const firstFrame = (image_url || "").trim();
   const lastFrame = (last_frame_url || "").trim();
 
+  const payload = {
+    model: cleanModel,
+    prompt: cleanPrompt,
+  };
+
   if (isHappyWan) {
+    for (const candidate of [firstFrame, lastFrame, ...refs]) {
+      if (candidate && candidate.startsWith("data:")) {
+        throw new Error(
+          "HappyWan (happywan) requires public https:// image URLs (inline data: URIs are not supported)."
+        );
+      }
+    }
+    if (duration !== 0) {
+      payload.duration = duration;
+      payload.seconds = String(duration);
+    }
+    payload.resolution = effectiveRes.toUpperCase();
+    if (cleanRatio) payload.ratio = cleanRatio;
+    if (typeof generate_audio === "boolean") payload.audio = generate_audio;
+    payload.output_format = "mp4";
     if (firstFrame) payload.first_frame = firstFrame;
     if (lastFrame) payload.last_frame = lastFrame;
     if (refs.length > 0) payload.reference_images = refs;
     return payload;
   }
 
-  if (isSeedance || isMiniMaxH3) {
-    if (firstFrame && !lastFrame && refs.length === 0) {
-      payload.input_reference = firstFrame;
-    } else if (firstFrame || lastFrame || refs.length > 0) {
+  if (isSeedance) {
+    const normRes = effectiveRes.toLowerCase();
+    if (duration > 0 || duration === -1) {
+      payload.duration = duration;
+      payload.seconds = String(duration);
+    }
+    payload.resolution = normRes;
+    const meta = { resolution: normRes };
+    const effectiveRatio = (firstFrame || lastFrame) && !cleanRatio ? "adaptive" : cleanRatio;
+    if (effectiveRatio) {
+      payload.aspect_ratio = effectiveRatio;
+      meta.ratio = effectiveRatio;
+    }
+    if (typeof generate_audio === "boolean") {
+      payload.generate_audio = generate_audio;
+      meta.generate_audio = generate_audio;
+    }
+    if (firstFrame || lastFrame || refs.length > 0) {
       const content = [];
       if (firstFrame) {
         payload.input_reference = firstFrame;
@@ -129,45 +195,208 @@ export function buildVideoPayload({
       for (const url of refs) {
         content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
       }
-      payload.metadata = { content };
+      meta.content = content;
+    }
+    payload.metadata = meta;
+    return payload;
+  }
+
+  if (isMiniMaxH3) {
+    if (duration > 0) {
+      payload.duration = duration;
+      payload.seconds = String(duration);
+    }
+    payload.resolution = effectiveRes.toUpperCase();
+    const meta = {};
+    if (cleanRatio) {
+      payload.ratio = cleanRatio;
+      meta.ratio = cleanRatio;
+    }
+    if (firstFrame && !lastFrame && refs.length === 0) {
+      payload.input_reference = firstFrame;
+    } else if (firstFrame || lastFrame || refs.length > 0) {
+      const content = [];
+      if (firstFrame) {
+        content.push({ type: "image_url", image_url: { url: firstFrame }, role: "first_frame" });
+      }
+      if (lastFrame && content.length < 9) {
+        content.push({ type: "image_url", image_url: { url: lastFrame }, role: "last_frame" });
+      }
+      const remaining = Math.max(0, 9 - content.length);
+      for (const url of refs.slice(0, remaining)) {
+        content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+      }
+      meta.content = content;
+    }
+    if (Object.keys(meta).length > 0) {
+      payload.metadata = meta;
     }
     return payload;
   }
 
   if (isWan3) {
+    if ((firstFrame || lastFrame) && refs.length > 0) {
+      throw new Error(
+        "Wan 3.0 does not allow combining first_frame/last_frame with reference_images in one request."
+      );
+    }
+    if (lastFrame && !firstFrame) {
+      throw new Error("Wan 3.0 requires image_url (first_frame) whenever last_frame_url is provided.");
+    }
+    if (duration !== 0) {
+      payload.duration = duration;
+      payload.seconds = String(duration);
+    }
+    payload.resolution = effectiveRes.toUpperCase();
+    if (cleanRatio) payload.ratio = cleanRatio;
+    if (typeof generate_audio === "boolean") payload.audio = generate_audio;
     if (firstFrame && !lastFrame && refs.length === 0) {
       payload.input_reference = firstFrame;
-    } else if (firstFrame || lastFrame || refs.length > 0) {
+    } else if (firstFrame || refs.length > 0) {
       const allImgs = [firstFrame, lastFrame, ...refs].filter(Boolean);
       payload.images = allImgs;
       const media = [];
       if (firstFrame) media.push({ type: "first_frame", url: firstFrame });
       if (lastFrame) media.push({ type: "last_frame", url: lastFrame });
-      for (const url of refs) media.push({ type: "reference_image", url });
+      for (const url of refs.slice(0, 10)) media.push({ type: "reference_image", url });
       payload.metadata = { input: { media } };
     }
     return payload;
   }
 
-  // Universal fallback for Grok Imagine Video 1.5 and any future new video model
+  if (isGrok) {
+    const normRes = effectiveRes.toLowerCase();
+    if (duration > 0) {
+      payload.duration = duration;
+      payload.seconds = String(duration);
+    }
+    payload.resolution = normRes;
+    if (cleanRatio && cleanRatio.toLowerCase() !== "adaptive") {
+      payload.aspect_ratio = cleanRatio;
+    }
+    if (typeof generate_audio === "boolean") payload.generate_audio = generate_audio;
+    if (refs.length > 0) {
+      if (normRes === "1080p") {
+        throw new Error("Grok Imagine Video reference-to-video supports 480p or 720p (not 1080p).");
+      }
+      payload.reference_images = [firstFrame, lastFrame, ...refs].filter(Boolean);
+    } else if (firstFrame && lastFrame) {
+      payload.image = firstFrame;
+      payload.last_frame = lastFrame;
+    } else if (firstFrame) {
+      payload.image = firstFrame;
+    } else if (lastFrame) {
+      payload.last_frame = lastFrame;
+    }
+    return payload;
+  }
+
+  // Universal fallback for future new video models (never duplicate image #1)
+  if (duration > 0) {
+    payload.duration = duration;
+    payload.seconds = String(duration);
+  }
+  payload.resolution = effectiveRes;
+  if (cleanRatio) payload.aspect_ratio = cleanRatio;
+  if (typeof generate_audio === "boolean") payload.generate_audio = generate_audio;
   const allImgs = [firstFrame, lastFrame, ...refs].filter(Boolean);
   if (allImgs.length === 1) {
     payload.input_reference = allImgs[0];
-    payload.image = allImgs[0];
   } else if (allImgs.length > 1) {
-    payload.input_reference = allImgs[0];
     payload.images = allImgs;
   }
   return payload;
 }
 
-async function apiRequest(path, { method = "GET", body, auth = true, timeoutMs = 120_000 } = {}) {
+export function buildImagePayload({
+  model,
+  prompt,
+  size,
+  aspect_ratio,
+  resolution,
+  image,
+  n = 1,
+}) {
+  const cleanModel = String(model || "").trim();
+  const cleanPrompt = String(prompt || "").trim();
+  if (!cleanModel || !cleanPrompt) {
+    throw new Error("Both model and prompt are required.");
+  }
+  const lower = cleanModel.toLowerCase();
+  const cleanImage = String(image || "").trim();
+  const isAsyncMj = ASYNC_MIDJOURNEY_MODELS.has(lower);
+  const isSyncMj = lower.startsWith("midjourney-imagine-") && !isAsyncMj;
+  const isMj = isAsyncMj || isSyncMj;
+  const isSeedream = lower.includes("seedream");
+  const isUnifiedClarity = lower.startsWith("gpt-image-2") || lower.startsWith("nano-banana");
+
+  if (lower === "midjourney-imagine-v7") {
+    const badFlags = ["--hd", "--cref", "--stop"].filter((flag) =>
+      new RegExp(`(?:^|\\s)${flag.replace("-", "\\-")}(?:\\s|$)`, "i").test(cleanPrompt)
+    );
+    if (badFlags.length > 0) {
+      throw new Error(
+        `midjourney-imagine-v7 does not support ${badFlags.join(", ")} (HTTP 400 at $0 charge). Remove unsupported flags or switch to midjourney-imagine-v8.2.`
+      );
+    }
+  }
+  if (isAsyncMj && cleanImage) {
+    throw new Error(
+      `Async ${cleanModel} (/generations) does not support reference images. Switch to midjourney-imagine-v8.2 for image/style references.`
+    );
+  }
+  if (isSeedream && Number(n) !== 1) {
+    throw new Error(`${cleanModel} requires n=1.`);
+  }
+
+  let endpoint = "/v1/images/generations";
+  if (isAsyncMj) {
+    endpoint = "/generations";
+  } else if (!isMj && cleanImage) {
+    endpoint = "/v1/images/edits";
+  }
+
+  const body = { model: cleanModel, prompt: cleanPrompt };
+  if (isSeedream) {
+    body.size = resolveSeedreamSize(size, resolution, aspect_ratio);
+    body.n = 1;
+  } else if (!isMj) {
+    body.n = n;
+    if (size && size.trim()) body.size = size.trim();
+    if (aspect_ratio && aspect_ratio.trim() && aspect_ratio.trim().toLowerCase() !== "auto") {
+      body.aspect_ratio = aspect_ratio.trim();
+    }
+    if (resolution && resolution.trim() && resolution.trim().toLowerCase() !== "auto") {
+      const cleanRes = resolution.trim();
+      body.resolution = cleanRes;
+      if (cleanImage && isUnifiedClarity) {
+        body.imageSize = cleanRes;
+        body.quality = cleanRes;
+      }
+    }
+  } else if (isAsyncMj) {
+    body.n = 1;
+  }
+
+  const useMultipart = !isMj && !isSeedream && Boolean(cleanImage);
+  if (cleanImage && !useMultipart) {
+    body.image = cleanImage;
+  }
+
+  return { endpoint, body, useMultipart, referenceImage: cleanImage, isAsyncMj, isMj };
+}
+
+async function apiRequest(path, { method = "GET", body, formData, auth = true, timeoutMs = 120_000 } = {}) {
   const headers = { Accept: "application/json", "User-Agent": `modelpop-mcp-server/${SERVER_VERSION}` };
   if (auth) {
     headers.Authorization = `Bearer ${getApiKey()}`;
   }
-  if (body !== undefined) {
+  let requestBody;
+  if (formData !== undefined) {
+    requestBody = formData;
+  } else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
+    requestBody = JSON.stringify(body);
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -175,7 +404,7 @@ async function apiRequest(path, { method = "GET", body, auth = true, timeoutMs =
     const resp = await fetch(`${BASE_URL}${path}`, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: requestBody,
       signal: controller.signal,
     });
     const text = await resp.text();
@@ -229,7 +458,12 @@ export function createServer() {
         model: m.model_name,
         description: extractReadableDescription(m.description),
         billing_mode: m.billing_mode || "token_ratio",
-        endpoints: m.endpoints && typeof m.endpoints === "object" ? Object.keys(m.endpoints) : [],
+        billing_expr: m.billing_expr || "",
+        endpoints: Array.isArray(m.supported_endpoint_types)
+          ? m.supported_endpoint_types
+          : m.endpoints && typeof m.endpoints === "object"
+            ? Object.keys(m.endpoints)
+            : [],
         official_pricing: m.official_pricing || {},
         pricing_url: `${BASE_URL}/pricing/${encodeURIComponent(m.model_name)}`,
       }));
@@ -283,17 +517,34 @@ export function createServer() {
       n: z.number().int().min(1).max(4).default(1).describe("Number of outputs (keep 1 for Midjourney models)."),
     },
     async ({ model, prompt, size, aspect_ratio, resolution, image, n }) => {
-      const payload = { model: model.trim(), prompt, n };
-      if (size) payload.size = size;
-      if (aspect_ratio) payload.aspect_ratio = aspect_ratio;
-      if (resolution) payload.resolution = resolution;
-      if (image) payload.image = image;
-      const isMj = model.toLowerCase().includes("midjourney");
-      const res = await apiRequest("/v1/images/generations", {
-        method: "POST",
-        body: payload,
-        timeoutMs: isMj ? 600_000 : 180_000,
-      });
+      const built = buildImagePayload({ model, prompt, size, aspect_ratio, resolution, image, n });
+      let res;
+      if (built.useMultipart) {
+        const imgResp = await fetch(built.referenceImage);
+        if (!imgResp.ok) {
+          throw new Error(`Failed to fetch reference image (${imgResp.status}): ${built.referenceImage}`);
+        }
+        const rawContentType = (imgResp.headers.get("content-type") || "image/png").split(";")[0].trim().toLowerCase();
+        const ext = rawContentType.includes("jpeg") || rawContentType.includes("jpg") ? "jpg" : rawContentType.includes("webp") ? "webp" : "png";
+        const mime = /^image\/(png|jpeg|jpg|webp)$/.test(rawContentType) ? (rawContentType === "image/jpg" ? "image/jpeg" : rawContentType) : "image/png";
+        const blob = new Blob([await imgResp.arrayBuffer()], { type: mime });
+        const form = new FormData();
+        for (const [k, v] of Object.entries(built.body)) {
+          form.append(k, String(v));
+        }
+        form.append("image", blob, `reference.${ext}`);
+        res = await apiRequest(built.endpoint, {
+          method: "POST",
+          formData: form,
+          timeoutMs: 180_000,
+        });
+      } else {
+        res = await apiRequest(built.endpoint, {
+          method: "POST",
+          body: built.body,
+          timeoutMs: built.isMj ? 600_000 : 180_000,
+        });
+      }
       return {
         content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
       };
@@ -320,13 +571,11 @@ export function createServer() {
         .describe("Optional single reference image URL for image-to-image / style reference."),
     },
     async ({ model, prompt, image }) => {
-      const cleanModel = model.trim();
-      if (cleanModel === "midjourney-imagine") {
-        const body = { model: cleanModel, prompt, n: 1 };
-        if (image) body.image = image;
-        const res = await apiRequest("/generations", {
+      const built = buildImagePayload({ model, prompt, image, n: 1 });
+      if (built.isAsyncMj) {
+        const res = await apiRequest(built.endpoint, {
           method: "POST",
-          body,
+          body: built.body,
           timeoutMs: 60_000,
         });
         return {
@@ -347,11 +596,9 @@ export function createServer() {
         };
       }
 
-      const body = { model: cleanModel, prompt, n: 1 };
-      if (image) body.image = image;
-      const res = await apiRequest("/v1/images/generations", {
+      const res = await apiRequest(built.endpoint, {
         method: "POST",
-        body,
+        body: built.body,
         timeoutMs: 600_000,
       });
       return {

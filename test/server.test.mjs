@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  buildImagePayload,
   buildVideoPayload,
   defaultVideoResolution,
   extractReadableDescription,
@@ -23,7 +24,7 @@ test("extractReadableDescription unpacks localized JSON maps cleanly", () => {
   assert.equal(extractReadableDescription(""), "");
 });
 
-test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & reference images", () => {
+test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rejects data URI", () => {
   const p = buildVideoPayload({
     model: "happywan",
     prompt: "Cinematic drone over snow peaks",
@@ -41,6 +42,7 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & ref
   assert.equal(p.resolution, "1080P");
   assert.equal(p.ratio, "16:9");
   assert.equal(p.audio, true);
+  assert.equal(p.output_format, "mp4");
   assert.equal(p.first_frame, "https://example.com/start.png");
   assert.equal(p.last_frame, "https://example.com/end.png");
   assert.deepEqual(p.reference_images, ["https://example.com/ref1.png"]);
@@ -49,46 +51,171 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & ref
   const autoDur = buildVideoPayload({ model: "happywan", prompt: "Auto clip", duration: -1 });
   assert.equal(autoDur.duration, -1);
   assert.equal(autoDur.resolution, "720P");
+
+  assert.throws(
+    () => buildVideoPayload({ model: "happywan", prompt: "Bad", image_url: "data:image/png;base64,AAAA" }),
+    /public https:\/\//i
+  );
 });
 
-test("buildVideoPayload builds strict Metaso/Seedance/Wan3/Future payloads without invalid image_url", () => {
-  const h3 = buildVideoPayload({
+test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 & future contracts", () => {
+  // 1) Seedance single first_frame ALWAYS writes metadata.content + ratio + generate_audio
+  const sdSingle = buildVideoPayload({
+    model: "seedance-2.5-cn",
+    prompt: "Cyberpunk rain",
+    duration: -1,
+    resolution: "4K",
+    image_url: "https://example.com/f1.png",
+    generate_audio: true,
+  });
+  assert.equal(sdSingle.duration, -1);
+  assert.equal(sdSingle.resolution, "4k");
+  assert.equal(sdSingle.metadata.resolution, "4k");
+  assert.equal(sdSingle.metadata.ratio, "adaptive");
+  assert.equal(sdSingle.metadata.generate_audio, true);
+  assert.equal(sdSingle.input_reference, "https://example.com/f1.png");
+  assert.deepEqual(sdSingle.metadata.content, [
+    { type: "image_url", image_url: { url: "https://example.com/f1.png" }, role: "first_frame" },
+  ]);
+
+  // 2) MiniMax-H3 mirrors ratio into metadata.ratio, never duplicates first frame, and caps total at 9
+  const h3Single = buildVideoPayload({
     model: "MiniMax-H3",
     prompt: "Ocean waves",
     duration: 10,
     aspect_ratio: "16:9",
     image_url: "https://example.com/a.png",
   });
-  assert.equal(h3.resolution, "768P");
-  assert.equal(h3.ratio, "16:9");
-  assert.equal(h3.input_reference, "https://example.com/a.png");
-  assert.equal(h3.image_url, undefined);
-  assert.equal(h3.generate_audio, undefined);
+  assert.equal(h3Single.resolution, "768P");
+  assert.equal(h3Single.ratio, "16:9");
+  assert.equal(h3Single.metadata.ratio, "16:9");
+  assert.equal(h3Single.input_reference, "https://example.com/a.png");
+  assert.equal(h3Single.metadata.content, undefined);
 
-  const sd = buildVideoPayload({
-    model: "seedance-2.5",
-    prompt: "Cyberpunk street",
-    duration: 15,
+  const h3Multi = buildVideoPayload({
+    model: "MiniMax-H3-Max",
+    prompt: "Ocean waves",
+    duration: 6,
+    resolution: "1080p",
     aspect_ratio: "9:16",
-    generate_audio: true,
+    image_url: "https://example.com/start.png",
+    last_frame_url: "https://example.com/end.png",
+    reference_images: Array.from({ length: 9 }, (_, i) => `https://example.com/r${i}.png`),
   });
-  assert.equal(sd.resolution, "720p");
-  assert.equal(sd.aspect_ratio, "9:16");
-  assert.equal(sd.generate_audio, true);
-  assert.equal(sd.metadata, undefined);
+  assert.equal(h3Multi.input_reference, undefined);
+  assert.equal(h3Multi.metadata.ratio, "9:16");
+  assert.equal(h3Multi.metadata.content.length, 9);
+  assert.equal(h3Multi.metadata.content[0].role, "first_frame");
+  assert.equal(h3Multi.metadata.content[1].role, "last_frame");
 
-  const future = buildVideoPayload({
+  // 3) Grok 1.5 reference_images never duplicates image #1, omits adaptive, rejects 1080p refs
+  const grokRef = buildVideoPayload({
+    model: "grok-imagine-video-1.5",
+    prompt: "City walk",
+    duration: 5,
+    resolution: "720p",
+    aspect_ratio: "adaptive",
+    reference_images: ["https://example.com/r1.png", "https://example.com/r2.png"],
+  });
+  assert.deepEqual(grokRef.reference_images, ["https://example.com/r1.png", "https://example.com/r2.png"]);
+  assert.equal(grokRef.input_reference, undefined);
+  assert.equal(grokRef.image, undefined);
+  assert.equal(grokRef.aspect_ratio, undefined);
+
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "grok-imagine-video-1.5",
+        prompt: "Bad 1080p ref",
+        resolution: "1080p",
+        reference_images: ["https://example.com/r1.png"],
+      }),
+    /480p or 720p/i
+  );
+
+  // 4) Wan 3.0 allows -1 smart duration and rejects illegal frames+refs mix & orphan last_frame
+  const wan3 = buildVideoPayload({
+    model: "wan3.0-video",
+    prompt: "Mountain fog",
+    duration: -1,
+    resolution: "1080p",
+    image_url: "https://example.com/f1.png",
+    last_frame_url: "https://example.com/f2.png",
+  });
+  assert.equal(wan3.duration, -1);
+  assert.equal(wan3.resolution, "1080P");
+  assert.deepEqual(wan3.metadata.input.media, [
+    { type: "first_frame", url: "https://example.com/f1.png" },
+    { type: "last_frame", url: "https://example.com/f2.png" },
+  ]);
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "wan3.0-video",
+        prompt: "Mix",
+        image_url: "https://example.com/f1.png",
+        reference_images: ["https://example.com/r1.png"],
+      }),
+    /combining/i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "wan3.0-video", prompt: "Orphan", last_frame_url: "https://example.com/f2.png" }),
+    /first_frame/i
+  );
+
+  // 5) Future video models work Day 1 without duplicating image #1
+  const futureMulti = buildVideoPayload({
     model: "future-video-model-9",
     prompt: "Future model works Day 1",
     duration: 8,
-    image_url: "https://example.com/kf.png",
+    image_url: "https://example.com/kf1.png",
+    last_frame_url: "https://example.com/kf2.png",
   });
-  assert.equal(future.model, "future-video-model-9");
-  assert.equal(future.input_reference, "https://example.com/kf.png");
+  assert.equal(futureMulti.input_reference, undefined);
+  assert.deepEqual(futureMulti.images, ["https://example.com/kf1.png", "https://example.com/kf2.png"]);
   assert.equal(defaultVideoResolution("future-video-model-9"), "720p");
 });
 
-test("MCP stdio server exposes dynamic tools and discovers happywan live from /api/pricing", async () => {
+test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and Midjourney V7/async guards", () => {
+  const sr = buildImagePayload({
+    model: "Seedream5.5",
+    prompt: "Ceramic cup",
+    resolution: "1.5K",
+    aspect_ratio: "16:9",
+    image: "https://example.com/ref.png",
+    n: 1,
+  });
+  assert.equal(sr.endpoint, "/v1/images/edits");
+  assert.equal(sr.useMultipart, false);
+  assert.equal(sr.body.size, "2048x1152");
+  assert.equal(sr.body.image, "https://example.com/ref.png");
+  assert.equal(sr.body.resolution, undefined);
+  assert.throws(() => buildImagePayload({ model: "Seedream5.5", prompt: "x", n: 2 }), /n=1/);
+
+  const nbEdit = buildImagePayload({
+    model: "nano-banana-3",
+    prompt: "Add morning fog",
+    resolution: "4K",
+    image: "https://example.com/ref.png",
+    n: 1,
+  });
+  assert.equal(nbEdit.endpoint, "/v1/images/edits");
+  assert.equal(nbEdit.useMultipart, true);
+  assert.equal(nbEdit.body.resolution, "4K");
+  assert.equal(nbEdit.body.imageSize, "4K");
+  assert.equal(nbEdit.body.quality, "4K");
+
+  assert.throws(
+    () => buildImagePayload({ model: "midjourney-imagine-v7", prompt: "forest --stop 80" }),
+    /--stop/
+  );
+  assert.throws(
+    () => buildImagePayload({ model: "midjourney-imagine-fast", prompt: "forest", image: "https://example.com/r.png" }),
+    /does not support reference images/i
+  );
+});
+
+test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints live from /api/pricing", async () => {
   const proc = spawn(process.execPath, [ENTRY], {
     stdio: ["pipe", "pipe", "pipe"],
     env: { ...process.env, MODELPOP_API_KEY: "" },
@@ -131,7 +258,6 @@ test("MCP stdio server exposes dynamic tools and discovers happywan live from /a
     const list = await rpc(2, "tools/list");
     const videoTool = list.result.tools.find((t) => t.name === "modelpop_generate_video");
     assert.ok(videoTool, "modelpop_generate_video tool must exist");
-    // Must be free-form string (NOT closed enum!) so happywan and all future models work Day 1
     assert.equal(videoTool.inputSchema.properties.model.type, "string");
     assert.equal(videoTool.inputSchema.properties.model.enum, undefined);
 
@@ -143,6 +269,7 @@ test("MCP stdio server exposes dynamic tools and discovers happywan live from /a
     assert.ok(parsed.matched_count >= 1, "Live /api/pricing must return happywan");
     assert.equal(parsed.models[0].model, "happywan");
     assert.ok(!parsed.models[0].description.startsWith("{"), "Description must be unpacked cleanly");
+    assert.ok(parsed.models[0].endpoints.length > 0, "Endpoints must populate from supported_endpoint_types");
   } finally {
     proc.kill();
   }
