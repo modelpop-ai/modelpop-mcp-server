@@ -101,6 +101,7 @@ export function extractReadableDescription(raw) {
 export function defaultVideoResolution(model) {
   const lower = String(model || "").trim().toLowerCase();
   if (lower.includes("minimax-h3")) return "768P";
+  if (lower === "magi-2") return "1080P";
   if (lower === "happywan" || /wan[.-]?[234]/.test(lower)) return "720P";
   return "720p";
 }
@@ -124,6 +125,7 @@ export function buildVideoPayload({
 
   const lower = cleanModel.toLowerCase();
   const isHappyWan = lower === "happywan";
+  const isMagi2 = lower === "magi-2";
   const isMiniMaxH3 = lower.includes("minimax-h3");
   const isSeedance = lower.includes("seedance") || lower.includes("artsdance");
   const isWan3 = /wan[.-]?[23]/.test(lower);
@@ -143,6 +145,39 @@ export function buildVideoPayload({
     model: cleanModel,
     prompt: cleanPrompt,
   };
+
+  if (isMagi2) {
+    for (const candidate of [firstFrame, lastFrame, ...refs]) {
+      if (candidate && candidate.startsWith("data:")) {
+        throw new Error(
+          "Sand AI MAGI-2 (magi-2) requires public https:// image URLs (inline data: URIs are not supported)."
+        );
+      }
+    }
+    if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
+      throw new Error(
+        "Sand AI MAGI-2 (magi-2) requires an integer duration between 4 and 30 seconds (auto/-1 is not supported)."
+      );
+    }
+    payload.duration = duration;
+    payload.seconds = String(duration);
+    payload.resolution = "1080P";
+    if (cleanRatio) payload.ratio = cleanRatio;
+    if (typeof generate_audio === "boolean") payload.generate_audio = generate_audio;
+    if (firstFrame || lastFrame) {
+      const imgs = [];
+      if (firstFrame) imgs.push({ url: firstFrame, role: "first_frame" });
+      if (lastFrame) imgs.push({ url: lastFrame, role: "last_frame" });
+      for (const u of refs) {
+        if (imgs.length >= 10) break;
+        imgs.push({ url: u, role: "reference_image" });
+      }
+      payload.images = imgs;
+    } else if (refs.length > 0) {
+      payload.images = refs.slice(0, 10);
+    }
+    return payload;
+  }
 
   if (isHappyWan) {
     for (const candidate of [firstFrame, lastFrame, ...refs]) {

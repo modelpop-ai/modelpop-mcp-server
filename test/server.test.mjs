@@ -56,6 +56,41 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
     () => buildVideoPayload({ model: "happywan", prompt: "Bad", image_url: "data:image/png;base64,AAAA" }),
     /public https:\/\//i
   );
+
+  // Sand AI MAGI-2 (magi-2): 1080P, 4-30s integer only, ratio + generate_audio + first/last frame roles
+  const magi = buildVideoPayload({
+    model: "magi-2",
+    prompt: "Sunrise over pine ridge",
+    duration: 5,
+    aspect_ratio: "9:16",
+    generate_audio: false,
+    image_url: "https://example.com/start.png",
+    last_frame_url: "https://example.com/end.png",
+  });
+  assert.equal(magi.model, "magi-2");
+  assert.equal(magi.resolution, "1080P");
+  assert.equal(magi.duration, 5);
+  assert.equal(magi.ratio, "9:16");
+  assert.equal(magi.aspect_ratio, undefined);
+  assert.equal(magi.generate_audio, false);
+  assert.deepEqual(magi.images, [
+    { url: "https://example.com/start.png", role: "first_frame" },
+    { url: "https://example.com/end.png", role: "last_frame" },
+  ]);
+  assert.equal("watermark" in magi, false);
+
+  const magiRef = buildVideoPayload({
+    model: "magi-2",
+    prompt: "Multi-reference scene",
+    duration: 8,
+    reference_images: ["https://example.com/c1.png", "https://example.com/c2.png"],
+  });
+  assert.deepEqual(magiRef.images, ["https://example.com/c1.png", "https://example.com/c2.png"]);
+
+  assert.throws(
+    () => buildVideoPayload({ model: "magi-2", prompt: "Bad", duration: -1 }),
+    /4 and 30/i
+  );
 });
 
 test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 & future contracts", () => {
