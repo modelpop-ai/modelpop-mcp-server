@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.2)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.3)
  * ===================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -8,8 +8,9 @@
  * - Image generation & editing (/v1/images/generations & /v1/images/edits): GPT Image 2.6,
  *   NanoBanana Pro/2.1/3, Seedream 5.5/5.0pro, Midjourney V8.2/V7, and any future image model
  * - Midjourney REST (No Discord): sync V8.2 (--hd 2K), V7, or async 4-image grid
- * - Unified Async Video (/v1/videos): HappyWan (Wan 4, 2-45s), Seedance 2.5/2.0,
- *   MiniMax H3 / H3-Max, Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
+ * - Unified Async Video (/v1/videos): Sand AI Magi-2 (1080P, 4-30s, native audio),
+ *   HappyWan (Wan 4, 2-45s), Seedance 2.5/2.0, MiniMax H3 / H3-Max (4-30s),
+ *   Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
  * - Unified Task Poller: automatically polls /v1/videos/{task_id} & /generations/{task_id}
  *
  * Environment:
@@ -21,7 +22,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.2";
+export const SERVER_VERSION = "1.1.3";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([

@@ -1,8 +1,8 @@
 {
   "name": "modelpop-mcp-server",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "mcpName": "io.github.modelpop-ai/modelpop-mcp-server",
-  "description": "Official Model Context Protocol (MCP) server for ModelPop AI — dynamic access to HappyWan (Wan 4), Seedance 2.5, MiniMax H3, Midjourney V8.2/V7 (no Discord), GPT Image 2.6, NanoBanana Pro, Wan 3.0, Grok Video & every newly added ModelPop model from Claude Code, Cursor, Windsurf, and Claude Desktop.",
+  "description": "Official Model Context Protocol (MCP) server for ModelPop AI — dynamic access to Sand AI Magi-2, HappyWan (Wan 4), Seedance 2.5, MiniMax H3, Midjourney V8.2/V7 (no Discord), GPT Image 2.6, NanoBanana Pro, Wan 3.0, Grok Video & every newly added ModelPop model from Claude Code, Cursor, Windsurf, and Claude Desktop.",
   "type": "module",
   "main": "src/index.mjs",
   "files": [
@@ -25,6 +25,8 @@
     "ai-api",
     "happywan",
     "wan-4",
+    "magi-2",
+    "sand-ai",
     "minimax-h3",
     "midjourney-api",
     "video-generation",
