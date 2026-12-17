@@ -149,9 +149,9 @@ export function buildVideoPayload({
 
   if (isMagi2) {
     for (const candidate of [firstFrame, lastFrame, ...refs]) {
-      if (candidate && candidate.startsWith("data:")) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
         throw new Error(
-          "Sand AI MAGI-2 (magi-2) requires public https:// image URLs (inline data: URIs are not supported)."
+          "Sand AI MAGI-2 (magi-2) requires public https:// image URLs (inline data: URIs and non-HTTPS URLs are not supported)."
         );
       }
     }
