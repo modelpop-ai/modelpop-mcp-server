@@ -91,6 +91,12 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
     () => buildVideoPayload({ model: "magi-2", prompt: "Bad", duration: -1 }),
     /4 and 30/i
   );
+  for (const badUrl of ["data:image/png;base64,AAAA", "DATA:image/png;base64,AAAA", "http://example.com/a.png"]) {
+    assert.throws(
+      () => buildVideoPayload({ model: "magi-2", prompt: "Bad", duration: 6, image_url: badUrl }),
+      /public https:\/\//i
+    );
+  }
 });
 
 test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 & future contracts", () => {
