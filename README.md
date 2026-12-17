@@ -5,7 +5,7 @@
 Official **Model Context Protocol (MCP)** server for **[ModelPop AI](https://modelpop.dev)** (published on **[npm](https://www.npmjs.com/package/modelpop-mcp-server)** & **[Official MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=modelpop)** as `io.github.modelpop-ai/modelpop-mcp-server`) — give **Claude Code**, **Cursor**, **Windsurf**, **Cline**, and **Claude Desktop** dynamic native tools to call **Google Nano Banana 3 (`nano-banana-3` 1K/2K/4K, transparency & 14-ref edits)**, **Alibaba HappyWan (Wan 4)**, **Midjourney V8.2 / V7 (no Discord)**, **Seedance 2.5 / 2.0**, **MiniMax H3 / H3-Max**, **GPT Image 2.6**, **NanoBanana Pro / 2.1**, **Seedream 5.5**, **Grok Imagine Video 1.5**, **Wan 3.0 / Prime**, and **every newly added model** automatically via live catalog discovery.
 
 - **Future-proof dynamic model routing (`v1.1.0`)**: `modelpop_generate_video` and `modelpop_generate_image` accept any model ID returned by `modelpop_list_models` (no hardcoded closed allowlist), with automatic unified `/v1/videos` submission & polling (`GET /v1/videos/{task_id}` and `GET /generations/{task_id}`).
-- **One API key, prepaid USD pay-as-you-go** (`$0` monthly subscription, `0%` platform top-up fee, non-expiring credits)
+- **One API key, prepaid USD pay-as-you-go** (`$5` minimum via Card, Apple Pay, Google Pay, or Alipay · `$0` monthly subscription, `0%` platform top-up fee, non-expiring credits, native **`Idempotency-Key`** 24h duplicate-charge protection on media POSTs)
 - **No charge for failed generations (automatic `$0` refund)** on failed image or async video tasks — live 30-day delivery & ledger-verified `$0` refund proof at [`modelpop.dev/api/public/reliability`](https://modelpop.dev/api/public/reliability) and [90-day independent monitor](https://modelpop-ai.github.io/status/)
 - **Curated frontier-only catalog** — live pricing verifiable anytime via [`modelpop.dev/api/pricing`](https://modelpop.dev/api/pricing)
 
@@ -102,7 +102,10 @@ claude mcp add modelpop \
 - **Engineering Guides & RSS 2.0 Feed:** [https://modelpop.dev/blog](https://modelpop.dev/blog) · [https://modelpop.dev/rss.xml](https://modelpop.dev/rss.xml)
 - **Nano Banana 3 Pricing Audit ($0.019 1K/2K · $0.024 4K):** [https://modelpop.dev/blog/nano-banana-3-api-pricing-comparison-guide-2026](https://modelpop.dev/blog/nano-banana-3-api-pricing-comparison-guide-2026)
 - **HappyWan (Wan 4) vs Seedance 2.5 Audit:** [https://modelpop.dev/blog/happywan-vs-seedance-2-5-video-api-pricing-comparison-2026](https://modelpop.dev/blog/happywan-vs-seedance-2-5-video-api-pricing-comparison-2026)
-- **API Examples, Cost Calculator & n8n Workflows:** [modelpop-ai/modelpop-examples](https://github.com/modelpop-ai/modelpop-examples)
+- **API Examples, Cost Calculator & Adapters:** [modelpop-ai/modelpop-examples](https://github.com/modelpop-ai/modelpop-examples)
+- **Official Agent Skills (`npx skills add modelpop-ai/skills`):** [modelpop-ai/skills](https://github.com/modelpop-ai/skills)
+- **Official ComfyUI Custom Nodes:** [modelpop-ai/comfyui-modelpop](https://github.com/modelpop-ai/comfyui-modelpop)
+- **Official n8n Community Node:** [modelpop-ai/n8n-nodes-modelpop](https://github.com/modelpop-ai/n8n-nodes-modelpop)
 - **Support:** `support@modelpop.dev`
 
 ## License
