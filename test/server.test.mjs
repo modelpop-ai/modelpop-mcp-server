@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -100,7 +101,8 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
 });
 
 test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 & future contracts", () => {
-  // 1) Seedance single first_frame ALWAYS writes metadata.content + ratio + generate_audio
+  // 1) Seedance single first_frame & multi-ref emit input_reference + images WITHOUT metadata.content;
+  //    two-frame transitions (first + last frame) emit metadata.content roles.
   const sdSingle = buildVideoPayload({
     model: "seedance-2.5-cn",
     prompt: "Cyberpunk rain",
@@ -112,11 +114,28 @@ test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 &
   assert.equal(sdSingle.duration, -1);
   assert.equal(sdSingle.resolution, "4k");
   assert.equal(sdSingle.metadata.resolution, "4k");
-  assert.equal(sdSingle.metadata.ratio, "adaptive");
+  assert.equal(sdSingle.metadata.ratio, undefined);
+  assert.equal(sdSingle.aspect_ratio, undefined);
   assert.equal(sdSingle.metadata.generate_audio, true);
   assert.equal(sdSingle.input_reference, "https://example.com/f1.png");
-  assert.deepEqual(sdSingle.metadata.content, [
+  assert.deepEqual(sdSingle.images, ["https://example.com/f1.png"]);
+  assert.equal(sdSingle.metadata.content, undefined);
+
+  const sdTwoFrame = buildVideoPayload({
+    model: "seedance-2.5-flash",
+    prompt: "Dawn to night",
+    duration: 5,
+    resolution: "480p",
+    aspect_ratio: "adaptive",
+    image_url: "https://example.com/f1.png",
+    last_frame_url: "https://example.com/f2.png",
+  });
+  assert.equal(sdTwoFrame.input_reference, "https://example.com/f1.png");
+  assert.equal(sdTwoFrame.images, undefined);
+  assert.equal(sdTwoFrame.metadata.ratio, "adaptive");
+  assert.deepEqual(sdTwoFrame.metadata.content, [
     { type: "image_url", image_url: { url: "https://example.com/f1.png" }, role: "first_frame" },
+    { type: "image_url", image_url: { url: "https://example.com/f2.png" }, role: "last_frame" },
   ]);
 
   // 2) MiniMax-H3 mirrors ratio into metadata.ratio, never duplicates first frame, and caps total at 9
@@ -246,6 +265,24 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
   assert.equal(nbEdit.body.imageSize, "4K");
   assert.equal(nbEdit.body.quality, "4K");
 
+  const mjV82 = buildImagePayload({
+    model: "midjourney-imagine-v8.2",
+    prompt: "minimalist studio",
+    aspect_ratio: "16:9",
+    resolution: "2K",
+    image: "https://example.com/ref.png",
+  });
+  assert.equal(mjV82.endpoint, "/v1/images/generations");
+  assert.equal(mjV82.useMultipart, false);
+  assert.equal(mjV82.body.prompt, "minimalist studio --ar 16:9 --hd");
+  assert.equal(mjV82.body.image, "https://example.com/ref.png");
+  assert.equal(mjV82.body.resolution, undefined);
+  assert.equal(mjV82.body.aspect_ratio, undefined);
+
+  assert.throws(
+    () => buildImagePayload({ model: "midjourney-imagine-v7", prompt: "forest", resolution: "2K" }),
+    /2K/i
+  );
   assert.throws(
     () => buildImagePayload({ model: "midjourney-imagine-v7", prompt: "forest --stop 80" }),
     /--stop/
@@ -256,10 +293,45 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
   );
 });
 
-test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints live from /api/pricing", async () => {
+test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints from /api/pricing", async () => {
+  const mockPricingServer = http.createServer((req, res) => {
+    if (req.url === "/api/pricing") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          success: true,
+          data: [
+            {
+              model_name: "happywan",
+              description: '{"en":"Alibaba HappyWan (Wan 4) native audio video","zh-CN":"阿里万相4"}',
+              billing_mode: "tiered_expr",
+              billing_expr: 'tier("720P", u("seconds") * 0.056)',
+              supported_endpoint_types: ["openai-video"],
+              official_pricing: { "720P": "0.10" },
+            },
+            {
+              model_name: "midjourney-imagine",
+              description: '{"en":"Midjourney async 4-image grid"}',
+              billing_mode: "tiered_expr",
+              billing_expr: 'tier("base", u("images") * 0.045)',
+              supported_endpoint_types: ["async-generation"],
+              official_pricing: { images: "0.0667" },
+            },
+          ],
+        })
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => mockPricingServer.listen(0, "127.0.0.1", resolve));
+  const addr = mockPricingServer.address();
+  const mockBaseUrl = `http://127.0.0.1:${addr.port}`;
+
   const proc = spawn(process.execPath, [ENTRY], {
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, MODELPOP_API_KEY: "" },
+    env: { ...process.env, MODELPOP_API_KEY: "", MODELPOP_BASE_URL: mockBaseUrl },
   });
 
   let buf = "";
@@ -313,5 +385,6 @@ test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints 
     assert.ok(parsed.models[0].endpoints.length > 0, "Endpoints must populate from supported_endpoint_types");
   } finally {
     proc.kill();
+    mockPricingServer.close();
   }
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.3)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.4)
  * ===================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -22,7 +22,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.3";
+export const SERVER_VERSION = "1.1.4";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -210,28 +210,29 @@ export function buildVideoPayload({
     }
     payload.resolution = normRes;
     const meta = { resolution: normRes };
-    const effectiveRatio = (firstFrame || lastFrame) && !cleanRatio ? "adaptive" : cleanRatio;
-    if (effectiveRatio) {
-      payload.aspect_ratio = effectiveRatio;
-      meta.ratio = effectiveRatio;
+    if (cleanRatio) {
+      payload.aspect_ratio = cleanRatio;
+      meta.ratio = cleanRatio;
     }
     if (typeof generate_audio === "boolean") {
       payload.generate_audio = generate_audio;
       meta.generate_audio = generate_audio;
     }
-    if (firstFrame || lastFrame || refs.length > 0) {
+    if (lastFrame) {
       const content = [];
       if (firstFrame) {
         payload.input_reference = firstFrame;
         content.push({ type: "image_url", image_url: { url: firstFrame }, role: "first_frame" });
       }
-      if (lastFrame) {
-        content.push({ type: "image_url", image_url: { url: lastFrame }, role: "last_frame" });
-      }
+      content.push({ type: "image_url", image_url: { url: lastFrame }, role: "last_frame" });
       for (const url of refs) {
         content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
       }
       meta.content = content;
+    } else if (firstFrame || refs.length > 0) {
+      const allImgs = [...new Set([firstFrame, ...refs].filter(Boolean))];
+      payload.input_reference = allImgs[0];
+      payload.images = allImgs;
     }
     payload.metadata = meta;
     return payload;
@@ -370,9 +371,12 @@ export function buildImagePayload({
     const badFlags = ["--hd", "--cref", "--stop"].filter((flag) =>
       new RegExp(`(?:^|\\s)${flag.replace("-", "\\-")}(?:\\s|$)`, "i").test(cleanPrompt)
     );
+    if (resolution && resolution.trim().toUpperCase() === "2K" && !badFlags.includes("--hd")) {
+      badFlags.push("--hd (resolution=2K)");
+    }
     if (badFlags.length > 0) {
       throw new Error(
-        `midjourney-imagine-v7 does not support ${badFlags.join(", ")} (HTTP 400 at $0 charge). Remove unsupported flags or switch to midjourney-imagine-v8.2.`
+        `midjourney-imagine-v7 does not support ${badFlags.join(", ")} (HTTP 400 at $0 charge). Remove unsupported flags/2K resolution or switch to midjourney-imagine-v8.2.`
       );
     }
   }
@@ -392,7 +396,26 @@ export function buildImagePayload({
     endpoint = "/v1/images/edits";
   }
 
-  const body = { model: cleanModel, prompt: cleanPrompt };
+  let effectivePrompt = cleanPrompt;
+  if (isMj) {
+    const cleanAr = aspect_ratio && aspect_ratio.trim() && aspect_ratio.trim().toLowerCase() !== "auto"
+      ? aspect_ratio.trim()
+      : "";
+    if (cleanAr && !/(?:^|\s)--(?:ar|aspect)\b/i.test(effectivePrompt)) {
+      effectivePrompt = `${effectivePrompt} --ar ${cleanAr}`;
+    }
+    if (
+      isSyncMj &&
+      lower !== "midjourney-imagine-v7" &&
+      resolution &&
+      resolution.trim().toUpperCase() === "2K" &&
+      !/(?:^|\s)--hd\b/i.test(effectivePrompt)
+    ) {
+      effectivePrompt = `${effectivePrompt} --hd`;
+    }
+  }
+
+  const body = { model: cleanModel, prompt: effectivePrompt };
   if (isSeedream) {
     body.size = resolveSeedreamSize(size, resolution, aspect_ratio);
     body.n = 1;
@@ -405,7 +428,7 @@ export function buildImagePayload({
     if (resolution && resolution.trim() && resolution.trim().toLowerCase() !== "auto") {
       const cleanRes = resolution.trim();
       body.resolution = cleanRes;
-      if (cleanImage && isUnifiedClarity) {
+      if (isUnifiedClarity) {
         body.imageSize = cleanRes;
         body.quality = cleanRes;
       }
