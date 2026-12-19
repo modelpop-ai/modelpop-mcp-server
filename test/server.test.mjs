@@ -223,7 +223,44 @@ test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 &
     /first_frame/i
   );
 
-  // 5) Future video models work Day 1 without duplicating image #1
+  // 5) Seedance 2.6, 2.6-Flash & Kling 4.5 Preview exact contracts
+  const sd26 = buildVideoPayload({
+    model: "seedance-2.6",
+    prompt: "Golden hour coastline",
+    duration: 6,
+    resolution: "4K",
+    aspect_ratio: "16:9",
+    image_url: "https://example.com/s1.png",
+    last_frame_url: "https://example.com/s2.png",
+    audio_urls: ["https://example.com/a1.mp3"],
+  });
+  assert.equal(sd26.resolution, "4k");
+  assert.equal(sd26.duration, 6);
+  assert.equal(sd26.first_frame, "https://example.com/s1.png");
+  assert.equal(sd26.last_frame, "https://example.com/s2.png");
+  assert.deepEqual(sd26.audios, ["https://example.com/a1.mp3"]);
+  assert.throws(() => buildVideoPayload({ model: "seedance-2.6-flash", prompt: "x", resolution: "4k", duration: 5 }), /720p\/1080p/);
+  assert.throws(() => buildVideoPayload({ model: "seedance-2.6", prompt: "x", duration: 5, video_url: "https://example.com/v.mp4" }), /Reference video/i);
+  assert.throws(() => buildVideoPayload({ model: "seedance-2.6", prompt: "x", duration: 5, generate_audio: false }), /stereo audio/i);
+
+  const kling45 = buildVideoPayload({
+    model: "kling-4.5-preview",
+    prompt: "Rainy neon street",
+    duration: 45,
+    aspect_ratio: "9:16",
+    image_url: "https://example.com/k1.png",
+    last_frame_url: "https://example.com/k2.png",
+  });
+  assert.equal(defaultVideoResolution("kling-4.5-preview"), "1080P");
+  assert.equal(kling45.resolution, "1080P");
+  assert.equal(kling45.duration, 45);
+  assert.equal(kling45.start_image_url, "https://example.com/k1.png");
+  assert.equal(kling45.end_image_url, "https://example.com/k2.png");
+  assert.throws(() => buildVideoPayload({ model: "kling-4.5-preview", prompt: "x", resolution: "480p", duration: 5 }), /1080P/);
+  assert.throws(() => buildVideoPayload({ model: "kling-4.5-preview", prompt: "x", duration: 46 }), /4 and 45/);
+  assert.throws(() => buildVideoPayload({ model: "kling-4.5-preview", prompt: "x", duration: 5, audio_urls: ["https://example.com/a.mp3"] }), /audio\/video/i);
+
+  // 6) Future video models work Day 1 without duplicating image #1
   const futureMulti = buildVideoPayload({
     model: "future-video-model-9",
     prompt: "Future model works Day 1",

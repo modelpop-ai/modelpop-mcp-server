@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.4)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.5)
  * ===================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -8,7 +8,8 @@
  * - Image generation & editing (/v1/images/generations & /v1/images/edits): GPT Image 2.6,
  *   NanoBanana Pro/2.1/3, Seedream 5.5/5.0pro, Midjourney V8.2/V7, and any future image model
  * - Midjourney REST (No Discord): sync V8.2 (--hd 2K), V7, or async 4-image grid
- * - Unified Async Video (/v1/videos): Sand AI Magi-2 (1080P, 4-30s, native audio),
+ * - Unified Async Video (/v1/videos): Seedance 2.6 (720p/1080p/4K, 4-30s) & 2.6-Flash,
+ *   Kling 4.5 Preview (1080P, 4-45s, native audio), Sand AI Magi-2 (1080P, 4-30s),
  *   HappyWan (Wan 4, 2-45s), Seedance 2.5/2.0, MiniMax H3 / H3-Max (4-30s),
  *   Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
  * - Unified Task Poller: automatically polls /v1/videos/{task_id} & /generations/{task_id}
@@ -22,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.4";
+export const SERVER_VERSION = "1.1.5";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -102,7 +103,7 @@ export function extractReadableDescription(raw) {
 export function defaultVideoResolution(model) {
   const lower = String(model || "").trim().toLowerCase();
   if (lower.includes("minimax-h3")) return "768P";
-  if (lower === "magi-2") return "1080P";
+  if (lower === "magi-2" || lower.startsWith("kling-4.5") || lower.startsWith("kling4.5")) return "1080P";
   if (lower === "happywan" || /wan[.-]?[234]/.test(lower)) return "720P";
   return "720p";
 }
@@ -116,6 +117,9 @@ export function buildVideoPayload({
   image_url,
   last_frame_url,
   reference_images,
+  audio_urls,
+  video_url,
+  reference_videos,
   generate_audio,
 }) {
   const cleanModel = String(model || "").trim();
@@ -125,10 +129,12 @@ export function buildVideoPayload({
   }
 
   const lower = cleanModel.toLowerCase();
+  const isSeedance26 = lower === "seedance-2.6" || lower === "seedance-2.6-flash";
+  const isKling45 = lower.startsWith("kling-4.5") || lower.startsWith("kling4.5");
   const isHappyWan = lower === "happywan";
   const isMagi2 = lower === "magi-2";
   const isMiniMaxH3 = lower.includes("minimax-h3");
-  const isSeedance = lower.includes("seedance") || lower.includes("artsdance");
+  const isSeedance = !isSeedance26 && (lower.includes("seedance") || lower.includes("artsdance"));
   const isWan3 = /wan[.-]?[23]/.test(lower);
   const isGrok = lower.includes("grok");
 
@@ -139,6 +145,13 @@ export function buildVideoPayload({
   const refs = Array.isArray(reference_images)
     ? reference_images.map((u) => String(u || "").trim()).filter(Boolean)
     : [];
+  const audios = Array.isArray(audio_urls)
+    ? audio_urls.map((u) => String(u || "").trim()).filter(Boolean)
+    : [];
+  const videos = [
+    ...(video_url ? [String(video_url).trim()] : []),
+    ...(Array.isArray(reference_videos) ? reference_videos.map((u) => String(u || "").trim()) : []),
+  ].filter(Boolean);
   const firstFrame = (image_url || "").trim();
   const lastFrame = (last_frame_url || "").trim();
 
@@ -146,6 +159,99 @@ export function buildVideoPayload({
     model: cleanModel,
     prompt: cleanPrompt,
   };
+
+  if (isSeedance26) {
+    const isFlash = lower === "seedance-2.6-flash";
+    const maxImgs = isFlash ? 10 : 30;
+    const maxAuds = isFlash ? 5 : 10;
+    if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
+      throw new Error(`${cleanModel} requires an integer duration between 4 and 30 seconds (auto/-1 is not supported).`);
+    }
+    if (generate_audio === false) {
+      throw new Error(`${cleanModel} always generates native 44.1kHz stereo audio (generate_audio=false is not supported).`);
+    }
+    if (videos.length > 0) {
+      throw new Error(`Reference video input is not enabled on ${cleanModel} (supports text, images, first/last frames, and audio references).`);
+    }
+    const normRes = effectiveRes.toLowerCase();
+    const allowedRes = isFlash ? ["720p", "1080p"] : ["720p", "1080p", "4k"];
+    if (!allowedRes.includes(normRes)) {
+      throw new Error(`${cleanModel} supports ${allowedRes.join("/")} only (got ${effectiveRes}).`);
+    }
+    if (lastFrame && !firstFrame) {
+      throw new Error(`${cleanModel} requires image_url (first_frame) whenever last_frame_url is provided.`);
+    }
+    if (lastFrame && refs.length > 0) {
+      throw new Error(`${cleanModel} does not allow mixing first/last frame with reference_images.`);
+    }
+    for (const candidate of [firstFrame, lastFrame, ...refs, ...audios]) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
+        throw new Error(`${cleanModel} requires public https:// media URLs (inline data: URIs and non-HTTPS URLs are not supported).`);
+      }
+    }
+    if (audios.length > maxAuds) {
+      throw new Error(`${cleanModel} supports at most ${maxAuds} reference audios.`);
+    }
+    payload.duration = duration;
+    payload.seconds = String(duration);
+    payload.resolution = normRes;
+    if (cleanRatio) payload.aspect_ratio = cleanRatio;
+    if (lastFrame) {
+      payload.first_frame = firstFrame;
+      payload.last_frame = lastFrame;
+    } else if (firstFrame || refs.length > 0) {
+      const allImgs = [...new Set([firstFrame, ...refs].filter(Boolean))];
+      if (allImgs.length > maxImgs) {
+        throw new Error(`${cleanModel} supports at most ${maxImgs} reference images.`);
+      }
+      payload.images = allImgs;
+    }
+    if (audios.length > 0) {
+      payload.audios = audios;
+    }
+    return payload;
+  }
+
+  if (isKling45) {
+    if (cleanPrompt.length > 2500) {
+      throw new Error("Kling 4.5 Preview (kling-4.5-preview) prompt must be at most 2500 characters.");
+    }
+    if (!Number.isInteger(duration) || duration < 4 || duration > 45) {
+      throw new Error("Kling 4.5 Preview (kling-4.5-preview) requires an integer duration between 4 and 45 seconds.");
+    }
+    if (generate_audio === false) {
+      throw new Error("Kling 4.5 Preview always generates native 44.1kHz stereo audio (generate_audio=false is not supported).");
+    }
+    if (audios.length > 0 || videos.length > 0) {
+      throw new Error("Kling 4.5 Preview supports text, first frame, and start/end frame images only (reference audio/video is not supported).");
+    }
+    if (effectiveRes.toUpperCase() !== "1080P") {
+      throw new Error(`Kling 4.5 Preview (kling-4.5-preview) supports 1080P resolution only (got ${effectiveRes}).`);
+    }
+    if (lastFrame && !firstFrame) {
+      throw new Error("Kling 4.5 Preview requires image_url (start_image_url) whenever last_frame_url is provided.");
+    }
+    for (const candidate of [firstFrame, lastFrame, ...refs]) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
+        throw new Error("Kling 4.5 Preview requires public https:// image URLs (inline data: URIs and non-HTTPS URLs are not supported).");
+      }
+    }
+    let startImg = firstFrame;
+    let endImg = lastFrame;
+    for (const u of refs) {
+      if (u === startImg || u === endImg) continue;
+      if (!startImg) startImg = u;
+      else if (!endImg) endImg = u;
+      else throw new Error("Kling 4.5 Preview supports at most 2 images (start frame + end frame).");
+    }
+    payload.duration = duration;
+    payload.seconds = String(duration);
+    payload.resolution = "1080P";
+    if (cleanRatio) payload.aspect_ratio = cleanRatio;
+    if (startImg) payload.start_image_url = startImg;
+    if (endImg) payload.end_image_url = endImg;
+    return payload;
+  }
 
   if (isMagi2) {
     for (const candidate of [firstFrame, lastFrame, ...refs]) {
@@ -669,13 +775,13 @@ export function createServer() {
   // 4. Unified Async Video Generation (dynamic — supports HappyWan, Seedance, MiniMax H3, Wan 3.0, Grok & all future video models!)
   server.tool(
     "modelpop_generate_video",
-    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Failed tasks automatically incur $0 charge.",
+    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'seedance-2.6' (720p/1080p/4K, 4-30s), 'seedance-2.6-flash' (720p/1080p, 4-30s), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Failed tasks automatically incur $0 charge.",
     {
       model: z
         .string()
         .min(1)
         .default("happywan")
-        .describe("Any enabled video model ID from modelpop_list_models (e.g. 'happywan', 'seedance-2.5', 'MiniMax-H3', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5')."),
+        .describe("Any enabled video model ID from modelpop_list_models (e.g. 'seedance-2.6', 'seedance-2.6-flash', 'kling-4.5-preview', 'magi-2', 'happywan', 'seedance-2.5', 'MiniMax-H3', 'wan3.0-video', 'grok-imagine-video-1.5')."),
       prompt: z.string().min(1).describe("Motion / scene prompt."),
       duration: z
         .number()
@@ -684,11 +790,11 @@ export function createServer() {
           message: "Duration must be an integer between 2 and 45 seconds (or -1 for HappyWan smart auto duration).",
         })
         .default(5)
-        .describe("Clip duration in seconds (HappyWan: 2-45 or -1 auto; Seedance 2.5 / Wan 3.0 / MiniMax-H3: 4-30; Grok 1.5: 3-15)."),
+        .describe("Clip duration in seconds (Seedance 2.6 / 2.6-Flash / Magi-2: 4-30 integer; Kling 4.5 Preview: 4-45 integer; HappyWan: 2-45 or -1 auto; Seedance 2.5 / Wan 3.0 / MiniMax-H3: 4-30; Grok 1.5: 3-15)."),
       resolution: z
         .string()
         .optional()
-        .describe("Output resolution tier (e.g. '480P'/'720P'/'1080P' for HappyWan & Wan 3.0; '768P'/'1080P'/'2K' for MiniMax-H3; '480p'/'720p'/'1080p' for Seedance/Grok). Defaults automatically per model."),
+        .describe("Output resolution tier (e.g. '720p'/'1080p'/'4k' for Seedance 2.6; '720p'/'1080p' for Seedance 2.6-Flash; '1080P' for Kling 4.5 Preview & Magi-2; '480P'/'720P'/'1080P' for HappyWan & Wan 3.0; '768P'/'1080P'/'2K' for MiniMax-H3). Defaults automatically per model."),
       aspect_ratio: z
         .string()
         .optional()
@@ -702,16 +808,21 @@ export function createServer() {
         .string()
         .url()
         .optional()
-        .describe("Optional ending keyframe / last-frame image URL (supported by HappyWan, Seedance, MiniMax-H3, Wan 3.0)."),
+        .describe("Optional ending keyframe / last-frame image URL (supported by Seedance 2.6/2.5, Kling 4.5 Preview, HappyWan, MiniMax-H3, Wan 3.0)."),
       reference_images: z
+        .array(z.string().url())
+        .max(30)
+        .optional()
+        .describe("Optional array of public HTTPS reference image URLs for subject/character consistency."),
+      audio_urls: z
         .array(z.string().url())
         .max(10)
         .optional()
-        .describe("Optional array of public reference image URLs for subject/character consistency."),
+        .describe("Optional array of public HTTPS reference audio URLs (supported by seedance-2.6 up to 10, seedance-2.6-flash up to 5)."),
       generate_audio: z
         .boolean()
         .optional()
-        .describe("Optional native audio toggle where supported (e.g. HappyWan, Seedance, Wan 3.0)."),
+        .describe("Optional native audio toggle where supported (always on for Seedance 2.6 & Kling 4.5 Preview)."),
     },
     async (params) => {
       const body = buildVideoPayload(params);
