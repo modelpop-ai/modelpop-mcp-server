@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.6)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.7)
  * ===================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.6";
+export const SERVER_VERSION = "1.1.7";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -260,12 +260,20 @@ export function buildVideoPayload({
   }
 
   if (isMagi2) {
-    for (const candidate of [firstFrame, lastFrame, ...refs]) {
+    const uniqueVideos = [...new Set(videos)];
+    const uniqueAudios = [...new Set(audios)];
+    for (const candidate of [firstFrame, lastFrame, ...refs, ...uniqueVideos, ...uniqueAudios]) {
       if (candidate && !/^https:\/\//i.test(candidate)) {
         throw new Error(
-          "Sand AI MAGI-2 (magi-2) requires public https:// image URLs (inline data: URIs and non-HTTPS URLs are not supported)."
+          "Sand AI MAGI-2 (magi-2) requires public https:// media URLs (inline data: URIs and non-HTTPS URLs are not supported)."
         );
       }
+    }
+    if (uniqueVideos.length > 5) {
+      throw new Error("Sand AI MAGI-2 (magi-2) supports at most 5 reference videos.");
+    }
+    if (uniqueAudios.length > 5) {
+      throw new Error("Sand AI MAGI-2 (magi-2) supports at most 5 reference audios.");
     }
     if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
       throw new Error(
@@ -288,6 +296,12 @@ export function buildVideoPayload({
       payload.images = imgs;
     } else if (refs.length > 0) {
       payload.images = refs.slice(0, 10);
+    }
+    if (uniqueVideos.length > 0) {
+      payload.videos = uniqueVideos;
+    }
+    if (uniqueAudios.length > 0) {
+      payload.audios = uniqueAudios;
     }
     return payload;
   }
@@ -464,6 +478,7 @@ export function buildImagePayload({
   aspect_ratio,
   resolution,
   image,
+  images,
   n = 1,
 }) {
   const cleanModel = String(model || "").trim();
@@ -473,6 +488,13 @@ export function buildImagePayload({
   }
   const lower = cleanModel.toLowerCase();
   const cleanImage = String(image || "").trim();
+  const extraImages = Array.isArray(images)
+    ? images.map((u) => String(u || "").trim()).filter(Boolean)
+    : [];
+  const referenceImages = [...new Set([cleanImage, ...extraImages].filter(Boolean))];
+  if (referenceImages.length > 14) {
+    throw new Error(`${cleanModel} supports at most 14 reference images per request.`);
+  }
   const isAsyncMj = ASYNC_MIDJOURNEY_MODELS.has(lower);
   const isSyncMj = lower.startsWith("midjourney-imagine-") && !isAsyncMj;
   const isMj = isAsyncMj || isSyncMj;
@@ -492,7 +514,7 @@ export function buildImagePayload({
       );
     }
   }
-  if (isAsyncMj && cleanImage) {
+  if (isAsyncMj && referenceImages.length > 0) {
     throw new Error(
       `Async ${cleanModel} (/generations) does not support reference images. Switch to midjourney-imagine-v8.2 for image/style references.`
     );
@@ -504,7 +526,7 @@ export function buildImagePayload({
   let endpoint = "/v1/images/generations";
   if (isAsyncMj) {
     endpoint = "/generations";
-  } else if (!isMj && cleanImage) {
+  } else if (!isMj && referenceImages.length > 0) {
     endpoint = "/v1/images/edits";
   }
 
@@ -549,12 +571,20 @@ export function buildImagePayload({
     body.n = 1;
   }
 
-  const useMultipart = !isMj && !isSeedream && Boolean(cleanImage);
-  if (cleanImage && !useMultipart) {
-    body.image = cleanImage;
+  const useMultipart = !isMj && !isSeedream && referenceImages.length > 0;
+  if (referenceImages.length > 0 && !useMultipart) {
+    body.image = referenceImages.length === 1 ? referenceImages[0] : referenceImages;
   }
 
-  return { endpoint, body, useMultipart, referenceImage: cleanImage, isAsyncMj, isMj };
+  return {
+    endpoint,
+    body,
+    useMultipart,
+    referenceImage: referenceImages[0] || "",
+    referenceImages,
+    isAsyncMj,
+    isMj,
+  };
 }
 
 async function apiRequest(path, { method = "GET", body, formData, auth = true, timeoutMs = 120_000 } = {}) {
@@ -606,12 +636,12 @@ export function createServer() {
   // 1. Live Pricing & Catalog Lookup (no API key required — auto-discovers every new model)
   server.tool(
     "modelpop_list_models",
-    "List all currently enabled frontier text, image, and video models (including newly added models like HappyWan / Wan 4, Seedance 2.5, MiniMax-H3) with live pricing metadata from ModelPop AI (https://modelpop.dev/api/pricing). Does not require an API key.",
+    "List all currently enabled frontier text, image, and video models (including Seedance 2.6 / 2.6-Flash, Kling 4.5 Preview, Sand AI Magi-2, HappyWan / Wan 4, Seedance 2.5, MiniMax-H3, Nano Banana 3, GPT Image 2.6, and all newly added models) with live pricing metadata from ModelPop AI (https://modelpop.dev/api/pricing). Does not require an API key.",
     {
       query: z
         .string()
         .optional()
-        .describe("Optional case-insensitive substring filter (e.g. 'happywan', 'midjourney', 'seedance', 'minimax', 'wan', 'claude', 'gpt-image', 'nano-banana')."),
+        .describe("Optional case-insensitive substring filter (e.g. 'seedance-2.6', 'kling', 'magi-2', 'happywan', 'nano-banana-3', 'midjourney', 'minimax', 'wan', 'claude', 'gpt-image')."),
     },
     async ({ query }) => {
       const res = await apiRequest("/api/pricing", { auth: false, timeoutMs: 20_000 });
@@ -660,13 +690,13 @@ export function createServer() {
   // 2. General Image Generation (dynamic — supports all current & future image models)
   server.tool(
     "modelpop_generate_image",
-    "Generate images via ModelPop AI (/v1/images/generations) using ANY enabled image model returned by modelpop_list_models (e.g. 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Failed jobs automatically incur $0 charge.",
+    "Generate or edit images via ModelPop AI (/v1/images/generations & /v1/images/edits) using ANY enabled image model returned by modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Supports single (`image`) or multi-image (`images[]`, up to 14 refs) editing. Failed jobs automatically incur $0 charge.",
     {
       model: z
         .string()
         .min(1)
         .default("gpt-image-2.6-flare")
-        .describe("Any enabled image model ID from modelpop_list_models (e.g. 'gpt-image-2.6-flare', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v8.2')."),
+        .describe("Any enabled image model ID from modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v8.2')."),
       prompt: z.string().min(1).describe("Detailed visual prompt."),
       size: z
         .string()
@@ -679,31 +709,40 @@ export function createServer() {
       resolution: z
         .string()
         .optional()
-        .describe("Optional resolution tier (e.g. '1K', '2K', '4K') for NanoBanana / Seedream models."),
+        .describe("Optional resolution tier (e.g. '1K', '2K', '4K') for NanoBanana / GPT Image / Seedream models."),
       image: z
         .string()
         .url()
         .optional()
-        .describe("Optional reference image URL for image-to-image generation where supported."),
-      n: z.number().int().min(1).max(4).default(1).describe("Number of outputs (keep 1 for Midjourney models)."),
+        .describe("Optional single reference image URL for image-to-image editing where supported."),
+      images: z
+        .array(z.string().url())
+        .max(14)
+        .optional()
+        .describe("Optional array of up to 14 public reference image URLs for multi-image editing (e.g. nano-banana-3, nano-banana-pro, gpt-image-2.6, Seedream5.5)."),
+      n: z.number().int().min(1).max(4).default(1).describe("Number of outputs (keep 1 for Midjourney & Seedream models)."),
     },
-    async ({ model, prompt, size, aspect_ratio, resolution, image, n }) => {
-      const built = buildImagePayload({ model, prompt, size, aspect_ratio, resolution, image, n });
+    async ({ model, prompt, size, aspect_ratio, resolution, image, images, n }) => {
+      const built = buildImagePayload({ model, prompt, size, aspect_ratio, resolution, image, images, n });
       let res;
       if (built.useMultipart) {
-        const imgResp = await fetch(built.referenceImage);
-        if (!imgResp.ok) {
-          throw new Error(`Failed to fetch reference image (${imgResp.status}): ${built.referenceImage}`);
-        }
-        const rawContentType = (imgResp.headers.get("content-type") || "image/png").split(";")[0].trim().toLowerCase();
-        const ext = rawContentType.includes("jpeg") || rawContentType.includes("jpg") ? "jpg" : rawContentType.includes("webp") ? "webp" : "png";
-        const mime = /^image\/(png|jpeg|jpg|webp)$/.test(rawContentType) ? (rawContentType === "image/jpg" ? "image/jpeg" : rawContentType) : "image/png";
-        const blob = new Blob([await imgResp.arrayBuffer()], { type: mime });
         const form = new FormData();
         for (const [k, v] of Object.entries(built.body)) {
           form.append(k, String(v));
         }
-        form.append("image", blob, `reference.${ext}`);
+        const fieldName = built.referenceImages.length > 1 ? "image[]" : "image";
+        for (let idx = 0; idx < built.referenceImages.length; idx++) {
+          const refUrl = built.referenceImages[idx];
+          const imgResp = await fetch(refUrl);
+          if (!imgResp.ok) {
+            throw new Error(`Failed to fetch reference image (${imgResp.status}): ${refUrl}`);
+          }
+          const rawContentType = (imgResp.headers.get("content-type") || "image/png").split(";")[0].trim().toLowerCase();
+          const ext = rawContentType.includes("jpeg") || rawContentType.includes("jpg") ? "jpg" : rawContentType.includes("webp") ? "webp" : "png";
+          const mime = /^image\/(png|jpeg|jpg|webp)$/.test(rawContentType) ? (rawContentType === "image/jpg" ? "image/jpeg" : rawContentType) : "image/png";
+          const blob = new Blob([await imgResp.arrayBuffer()], { type: mime });
+          form.append(fieldName, blob, `reference-${idx + 1}.${ext}`);
+        }
         res = await apiRequest(built.endpoint, {
           method: "POST",
           formData: form,

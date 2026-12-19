@@ -85,8 +85,12 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
     prompt: "Multi-reference scene",
     duration: 8,
     reference_images: ["https://example.com/c1.png", "https://example.com/c2.png"],
+    video_urls: ["https://example.com/v1.mp4", "https://example.com/v1.mp4", "https://example.com/v2.mp4"],
+    audio_urls: ["https://example.com/a1.mp3"],
   });
   assert.deepEqual(magiRef.images, ["https://example.com/c1.png", "https://example.com/c2.png"]);
+  assert.deepEqual(magiRef.videos, ["https://example.com/v1.mp4", "https://example.com/v2.mp4"]);
+  assert.deepEqual(magiRef.audios, ["https://example.com/a1.mp3"]);
 
   assert.throws(
     () => buildVideoPayload({ model: "magi-2", prompt: "Bad", duration: -1 }),
@@ -98,6 +102,34 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
       /public https:\/\//i
     );
   }
+  assert.throws(
+    () => buildVideoPayload({ model: "magi-2", prompt: "Bad vid", duration: 6, video_urls: ["http://example.com/v.mp4"] }),
+    /public https:\/\//i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "magi-2", prompt: "Bad aud", duration: 6, audio_urls: ["data:audio/mp3;base64,AAAA"] }),
+    /public https:\/\//i
+  );
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "magi-2",
+        prompt: "Too many vids",
+        duration: 6,
+        video_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/v${i}.mp4`),
+      }),
+    /at most 5 reference videos/i
+  );
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "magi-2",
+        prompt: "Too many auds",
+        duration: 6,
+        audio_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/a${i}.mp3`),
+      }),
+    /at most 5 reference audios/i
+  );
 });
 
 test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 & future contracts", () => {
@@ -327,14 +359,27 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
     model: "nano-banana-3",
     prompt: "Add morning fog",
     resolution: "4K",
-    image: "https://example.com/ref.png",
+    images: ["https://example.com/ref1.png", "https://example.com/ref2.png"],
     n: 1,
   });
   assert.equal(nbEdit.endpoint, "/v1/images/edits");
   assert.equal(nbEdit.useMultipart, true);
+  assert.deepEqual(nbEdit.referenceImages, ["https://example.com/ref1.png", "https://example.com/ref2.png"]);
   assert.equal(nbEdit.body.resolution, "4K");
   assert.equal(nbEdit.body.imageSize, "4K");
   assert.equal(nbEdit.body.quality, "4K");
+
+  const srMulti = buildImagePayload({
+    model: "Seedream5.5",
+    prompt: "Blend ceramic styles",
+    resolution: "2K",
+    aspect_ratio: "16:9",
+    images: ["https://example.com/s1.png", "https://example.com/s2.png"],
+    n: 1,
+  });
+  assert.equal(srMulti.endpoint, "/v1/images/edits");
+  assert.equal(srMulti.useMultipart, false);
+  assert.deepEqual(srMulti.body.image, ["https://example.com/s1.png", "https://example.com/s2.png"]);
 
   const mjV82 = buildImagePayload({
     model: "midjourney-imagine-v8.2",
