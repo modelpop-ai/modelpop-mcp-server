@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.5)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.6)
  * ===================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.5";
+export const SERVER_VERSION = "1.1.6";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -119,6 +119,7 @@ export function buildVideoPayload({
   reference_images,
   audio_urls,
   video_url,
+  video_urls,
   reference_videos,
   generate_audio,
 }) {
@@ -150,6 +151,7 @@ export function buildVideoPayload({
     : [];
   const videos = [
     ...(video_url ? [String(video_url).trim()] : []),
+    ...(Array.isArray(video_urls) ? video_urls.map((u) => String(u || "").trim()) : []),
     ...(Array.isArray(reference_videos) ? reference_videos.map((u) => String(u || "").trim()) : []),
   ].filter(Boolean);
   const firstFrame = (image_url || "").trim();
@@ -163,15 +165,13 @@ export function buildVideoPayload({
   if (isSeedance26) {
     const isFlash = lower === "seedance-2.6-flash";
     const maxImgs = isFlash ? 10 : 30;
+    const maxVids = isFlash ? 5 : 10;
     const maxAuds = isFlash ? 5 : 10;
     if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
       throw new Error(`${cleanModel} requires an integer duration between 4 and 30 seconds (auto/-1 is not supported).`);
     }
     if (generate_audio === false) {
       throw new Error(`${cleanModel} always generates native 44.1kHz stereo audio (generate_audio=false is not supported).`);
-    }
-    if (videos.length > 0) {
-      throw new Error(`Reference video input is not enabled on ${cleanModel} (supports text, images, first/last frames, and audio references).`);
     }
     const normRes = effectiveRes.toLowerCase();
     const allowedRes = isFlash ? ["720p", "1080p"] : ["720p", "1080p", "4k"];
@@ -181,13 +181,16 @@ export function buildVideoPayload({
     if (lastFrame && !firstFrame) {
       throw new Error(`${cleanModel} requires image_url (first_frame) whenever last_frame_url is provided.`);
     }
-    if (lastFrame && refs.length > 0) {
-      throw new Error(`${cleanModel} does not allow mixing first/last frame with reference_images.`);
+    if (lastFrame && (refs.length > 0 || videos.length > 0)) {
+      throw new Error(`${cleanModel} does not allow mixing first/last frame with reference_images or reference videos.`);
     }
-    for (const candidate of [firstFrame, lastFrame, ...refs, ...audios]) {
+    for (const candidate of [firstFrame, lastFrame, ...refs, ...videos, ...audios]) {
       if (candidate && !/^https:\/\//i.test(candidate)) {
         throw new Error(`${cleanModel} requires public https:// media URLs (inline data: URIs and non-HTTPS URLs are not supported).`);
       }
+    }
+    if (videos.length > maxVids) {
+      throw new Error(`${cleanModel} supports at most ${maxVids} reference videos.`);
     }
     if (audios.length > maxAuds) {
       throw new Error(`${cleanModel} supports at most ${maxAuds} reference audios.`);
@@ -205,6 +208,9 @@ export function buildVideoPayload({
         throw new Error(`${cleanModel} supports at most ${maxImgs} reference images.`);
       }
       payload.images = allImgs;
+    }
+    if (videos.length > 0) {
+      payload.videos = videos;
     }
     if (audios.length > 0) {
       payload.audios = audios;
@@ -775,7 +781,7 @@ export function createServer() {
   // 4. Unified Async Video Generation (dynamic — supports HappyWan, Seedance, MiniMax H3, Wan 3.0, Grok & all future video models!)
   server.tool(
     "modelpop_generate_video",
-    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'seedance-2.6' (720p/1080p/4K, 4-30s), 'seedance-2.6-flash' (720p/1080p, 4-30s), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Failed tasks automatically incur $0 charge.",
+    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'seedance-2.6' (720p/1080p/4K, 4-30s + full Omni-Ref video_urls), 'seedance-2.6-flash' (720p/1080p, 4-30s + full Omni-Ref video_urls), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Async render queue note: seedance-2.6, seedance-2.6-flash, and kling-4.5-preview run on a cost-optimized async production queue (~5 min typical, 8-15 min peak/4K/long takes) — poll with modelpop_get_generation_task every 15-30s (timeout >= 20 min) and do NOT duplicate-submit while status is queued/in_progress. Failed tasks automatically incur $0 charge.",
     {
       model: z
         .string()
@@ -814,6 +820,11 @@ export function createServer() {
         .max(30)
         .optional()
         .describe("Optional array of public HTTPS reference image URLs for subject/character consistency."),
+      video_urls: z
+        .array(z.string().url())
+        .max(10)
+        .optional()
+        .describe("Optional array of public HTTPS reference video URLs (supported by seedance-2.6 up to 10, seedance-2.6-flash up to 5; reference with @Video1/@Video2 in prompt)."),
       audio_urls: z
         .array(z.string().url())
         .max(10)
@@ -856,7 +867,7 @@ export function createServer() {
   // 5. Unified Async Task Poller (works for BOTH /v1/videos/{task_id} and /generations/{task_id})
   server.tool(
     "modelpop_get_generation_task",
-    "Check the status and output URLs of an async ModelPop AI video or image task. Supports unified video tasks (GET /v1/videos/{task_id} for HappyWan, Seedance, MiniMax-H3, Wan 3.0, Grok, and future video models) and async generation tasks (GET /generations/{task_id} for Midjourney 4-grid).",
+    "Check the status and output URLs of an async ModelPop AI video or image task. Supports unified video tasks (GET /v1/videos/{task_id} for Seedance 2.6/2.6-Flash, Kling 4.5 Preview, Magi-2, HappyWan, Seedance 2.5, MiniMax-H3, Wan 3.0, Grok, and future video models) and async generation tasks (GET /generations/{task_id} for Midjourney 4-grid). For cost-optimized async queue models (seedance-2.6, seedance-2.6-flash, kling-4.5-preview), typical completion is ~5 min (8-15 min peak) — poll every 15-30s up to >= 20 min before treating as stalled.",
     {
       task_id: z.string().min(1).describe("The task_id (or id) returned by modelpop_generate_video or modelpop_midjourney_imagine."),
       task_type: z
