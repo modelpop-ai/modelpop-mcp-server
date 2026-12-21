@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.modelpop-ai/modelpop-mcp-server",
   "title": "ModelPop AI MCP Server",
-  "description": "ModelPop AI MCP: Seedance 2.6 (4K), Kling 4.5 Preview, Magi-2, HappyWan, Seedance 2.5, MiniMax H3 & live pricing.",
+  "description": "ModelPop AI MCP: Seedance 2.6 4K, Kling 4.5, Magi-2, HappyWan, Nano Banana 3, Midjourney & pricing.",
   "websiteUrl": "https://modelpop.dev",
   "repository": {
     "url": "https://github.com/modelpop-ai/modelpop-mcp-server",
