@@ -485,7 +485,18 @@ test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints 
     assert.equal(init.result.serverInfo.version, SERVER_VERSION);
 
     const list = await rpc(2, "tools/list");
+    assert.equal(list.result.tools.length, 5, "all 5 MCP tools must be registered");
+    for (const tool of list.result.tools) {
+      assert.ok(tool.annotations, `${tool.name} must expose MCP tool annotations`);
+      assert.equal(typeof tool.annotations.readOnlyHint, "boolean", `${tool.name} must define readOnlyHint`);
+      assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name} must define destructiveHint`);
+    }
+    const listTool = list.result.tools.find((t) => t.name === "modelpop_list_models");
+    const pollTool = list.result.tools.find((t) => t.name === "modelpop_get_generation_task");
     const videoTool = list.result.tools.find((t) => t.name === "modelpop_generate_video");
+    assert.equal(listTool.annotations.readOnlyHint, true);
+    assert.equal(pollTool.annotations.readOnlyHint, true);
+    assert.equal(videoTool.annotations.readOnlyHint, false);
     assert.ok(videoTool, "modelpop_generate_video tool must exist");
     assert.equal(videoTool.inputSchema.properties.model.type, "string");
     assert.equal(videoTool.inputSchema.properties.model.enum, undefined);

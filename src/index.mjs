@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.7)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.8)
  * ===================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.7";
+export const SERVER_VERSION = "1.1.8";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -643,6 +643,13 @@ export function createServer() {
         .optional()
         .describe("Optional case-insensitive substring filter (e.g. 'seedance-2.6', 'kling', 'magi-2', 'happywan', 'nano-banana-3', 'midjourney', 'minimax', 'wan', 'claude', 'gpt-image')."),
     },
+    {
+      title: "List ModelPop AI Models & Live Pricing",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
     async ({ query }) => {
       const res = await apiRequest("/api/pricing", { auth: false, timeoutMs: 20_000 });
       const rows = Array.isArray(res?.data) ? res.data : [];
@@ -722,6 +729,13 @@ export function createServer() {
         .describe("Optional array of up to 14 public reference image URLs for multi-image editing (e.g. nano-banana-3, nano-banana-pro, gpt-image-2.6, Seedream5.5)."),
       n: z.number().int().min(1).max(4).default(1).describe("Number of outputs (keep 1 for Midjourney & Seedream models)."),
     },
+    {
+      title: "Generate or Edit Image",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     async ({ model, prompt, size, aspect_ratio, resolution, image, images, n }) => {
       const built = buildImagePayload({ model, prompt, size, aspect_ratio, resolution, image, images, n });
       let res;
@@ -779,6 +793,13 @@ export function createServer() {
         .string()
         .optional()
         .describe("Optional single reference image URL for image-to-image / style reference."),
+    },
+    {
+      title: "Generate Midjourney Image (No Discord)",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
     },
     async ({ model, prompt, image }) => {
       const built = buildImagePayload({ model, prompt, image, n: 1 });
@@ -874,6 +895,13 @@ export function createServer() {
         .optional()
         .describe("Optional native audio toggle where supported (always on for Seedance 2.6 & Kling 4.5 Preview)."),
     },
+    {
+      title: "Submit Async Video Generation Task",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     async (params) => {
       const body = buildVideoPayload(params);
       const res = await apiRequest("/v1/videos", {
@@ -913,6 +941,13 @@ export function createServer() {
         .enum(["auto", "video", "generation"])
         .default("auto")
         .describe("Endpoint to poll: 'video' (/v1/videos/{task_id}), 'generation' (/generations/{task_id}), or 'auto' (tries /v1/videos first, then /generations)."),
+    },
+    {
+      title: "Poll Async Generation Task Status",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
     },
     async ({ task_id, task_type }) => {
       const encoded = encodeURIComponent(task_id.trim());

@@ -4,11 +4,20 @@
   "title": "ModelPop AI MCP Server",
   "description": "ModelPop AI MCP: Seedance 2.6 4K, Kling 4.5, Magi-2, HappyWan, Nano Banana 3, Midjourney & pricing.",
   "websiteUrl": "https://modelpop.dev",
+  "icons": [
+    {
+      "src": "https://modelpop.dev/logo.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    }
+  ],
   "repository": {
     "url": "https://github.com/modelpop-ai/modelpop-mcp-server",
     "source": "github"
   },
-  "version": "1.1.7",
+  "version": "1.1.8",
   "remotes": [
     {
       "type": "streamable-http",
@@ -27,7 +36,7 @@
     {
       "registryType": "npm",
       "identifier": "modelpop-mcp-server",
-      "version": "1.1.7",
+      "version": "1.1.8",
       "transport": {
         "type": "stdio"
       },
