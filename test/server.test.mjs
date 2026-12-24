@@ -515,3 +515,50 @@ test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints 
     mockPricingServer.close();
   }
 });
+
+test("buildVideoPayload supports muse-video-2 (720P, 4-30s, first/last frame, 20 imgs / 5 videos / 5 audios, https only)", () => {
+  const payload = buildVideoPayload({
+    model: "muse-video-2",
+    prompt: "Golden sunrise dolly shot over misty pines",
+    duration: 6,
+    aspect_ratio: "16:9",
+    generate_audio: true,
+    image_url: "https://example.com/start.png",
+    last_frame_url: "https://example.com/end.png",
+    reference_images: ["https://example.com/ref1.png", "https://example.com/ref2.png"],
+    video_urls: ["https://example.com/ref-motion.mp4"],
+    audio_urls: ["https://example.com/ref-bgm.mp3"],
+  });
+  assert.deepEqual(payload, {
+    model: "muse-video-2",
+    prompt: "Golden sunrise dolly shot over misty pines",
+    duration: 6,
+    seconds: "6",
+    resolution: "720P",
+    aspect_ratio: "16:9",
+    generate_audio: true,
+    first_frame: "https://example.com/start.png",
+    last_frame: "https://example.com/end.png",
+    images: ["https://example.com/ref1.png", "https://example.com/ref2.png"],
+    videos: ["https://example.com/ref-motion.mp4"],
+    audios: ["https://example.com/ref-bgm.mp3"],
+  });
+
+  assert.throws(() => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: -1 }), /4 and 30/);
+  assert.throws(() => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 31 }), /4 and 30/);
+  assert.throws(() => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, resolution: "1080p" }), /720P/);
+  assert.throws(() => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, last_frame_url: "https://example.com/end.png" }), /first_frame/);
+  assert.throws(() => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, video_urls: ["http://example.com/v.mp4"] }), /https:\/\//);
+  assert.throws(
+    () => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, reference_images: Array.from({ length: 21 }, (_, i) => `https://example.com/${i}.png`) }),
+    /20 reference images/
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, video_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/${i}.mp4`) }),
+    /5 reference videos/
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, audio_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/${i}.mp3`) }),
+    /5 reference audios/
+  );
+});

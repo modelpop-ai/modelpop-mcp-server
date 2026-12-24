@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.8";
+export const SERVER_VERSION = "1.1.9";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -102,6 +102,7 @@ export function extractReadableDescription(raw) {
 
 export function defaultVideoResolution(model) {
   const lower = String(model || "").trim().toLowerCase();
+  if (lower.includes("muse-video-2")) return "720P";
   if (lower.includes("minimax-h3")) return "768P";
   if (lower === "magi-2" || lower.startsWith("kling-4.5") || lower.startsWith("kling4.5")) return "1080P";
   if (lower === "happywan" || /wan[.-]?[234]/.test(lower)) return "720P";
@@ -117,9 +118,12 @@ export function buildVideoPayload({
   image_url,
   last_frame_url,
   reference_images,
+  audio_url,
   audio_urls,
+  audios: extraAudios,
   video_url,
   video_urls,
+  videos: extraVideos,
   reference_videos,
   generate_audio,
 }) {
@@ -130,6 +134,7 @@ export function buildVideoPayload({
   }
 
   const lower = cleanModel.toLowerCase();
+  const isMuseVideo2 = lower.includes("muse-video-2");
   const isSeedance26 = lower === "seedance-2.6" || lower === "seedance-2.6-flash";
   const isKling45 = lower.startsWith("kling-4.5") || lower.startsWith("kling4.5");
   const isHappyWan = lower === "happywan";
@@ -146,12 +151,15 @@ export function buildVideoPayload({
   const refs = Array.isArray(reference_images)
     ? reference_images.map((u) => String(u || "").trim()).filter(Boolean)
     : [];
-  const audios = Array.isArray(audio_urls)
-    ? audio_urls.map((u) => String(u || "").trim()).filter(Boolean)
-    : [];
+  const audios = [
+    ...(audio_url ? [String(audio_url).trim()] : []),
+    ...(Array.isArray(audio_urls) ? audio_urls.map((u) => String(u || "").trim()) : []),
+    ...(Array.isArray(extraAudios) ? extraAudios.map((u) => String(u || "").trim()) : []),
+  ].filter(Boolean);
   const videos = [
     ...(video_url ? [String(video_url).trim()] : []),
     ...(Array.isArray(video_urls) ? video_urls.map((u) => String(u || "").trim()) : []),
+    ...(Array.isArray(extraVideos) ? extraVideos.map((u) => String(u || "").trim()) : []),
     ...(Array.isArray(reference_videos) ? reference_videos.map((u) => String(u || "").trim()) : []),
   ].filter(Boolean);
   const firstFrame = (image_url || "").trim();
@@ -161,6 +169,50 @@ export function buildVideoPayload({
     model: cleanModel,
     prompt: cleanPrompt,
   };
+
+  if (isMuseVideo2) {
+    if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
+      throw new Error(
+        "Meta Muse Video 2.0 (muse-video-2) requires an integer duration between 4 and 30 seconds (auto/-1 is not supported)."
+      );
+    }
+    if (effectiveRes.toUpperCase() !== "720P") {
+      throw new Error(`Meta Muse Video 2.0 (muse-video-2) supports 720P resolution only (got ${effectiveRes}).`);
+    }
+    const uniqueRefs = [...new Set(refs)];
+    const uniqueVideos = [...new Set(videos)];
+    const uniqueAudios = [...new Set(audios)];
+    for (const candidate of [firstFrame, lastFrame, ...uniqueRefs, ...uniqueVideos, ...uniqueAudios]) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
+        throw new Error(
+          "Meta Muse Video 2.0 (muse-video-2) requires public https:// media URLs (inline data: URIs and non-HTTPS URLs are not supported)."
+        );
+      }
+    }
+    if (lastFrame && !firstFrame) {
+      throw new Error("Meta Muse Video 2.0 (muse-video-2) requires image_url (first_frame) when last_frame_url is set.");
+    }
+    if (uniqueRefs.length > 20) {
+      throw new Error("Meta Muse Video 2.0 (muse-video-2) supports at most 20 reference images.");
+    }
+    if (uniqueVideos.length > 5) {
+      throw new Error("Meta Muse Video 2.0 (muse-video-2) supports at most 5 reference videos.");
+    }
+    if (uniqueAudios.length > 5) {
+      throw new Error("Meta Muse Video 2.0 (muse-video-2) supports at most 5 reference audios.");
+    }
+    payload.duration = duration;
+    payload.seconds = String(duration);
+    payload.resolution = "720P";
+    if (cleanRatio) payload.aspect_ratio = cleanRatio;
+    if (typeof generate_audio === "boolean") payload.generate_audio = generate_audio;
+    if (firstFrame) payload.first_frame = firstFrame;
+    if (lastFrame) payload.last_frame = lastFrame;
+    if (uniqueRefs.length > 0) payload.images = uniqueRefs;
+    if (uniqueVideos.length > 0) payload.videos = uniqueVideos;
+    if (uniqueAudios.length > 0) payload.audios = uniqueAudios;
+    return payload;
+  }
 
   if (isSeedance26) {
     const isFlash = lower === "seedance-2.6-flash";
@@ -841,13 +893,13 @@ export function createServer() {
   // 4. Unified Async Video Generation (dynamic — supports HappyWan, Seedance, MiniMax H3, Wan 3.0, Grok & all future video models!)
   server.tool(
     "modelpop_generate_video",
-    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'seedance-2.6' (720p/1080p/4K, 4-30s + full Omni-Ref video_urls), 'seedance-2.6-flash' (720p/1080p, 4-30s + full Omni-Ref video_urls), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Async render queue note: seedance-2.6, seedance-2.6-flash, and kling-4.5-preview run on a cost-optimized async production queue (~5 min typical, 8-15 min peak/4K/long takes) — poll with modelpop_get_generation_task every 15-30s (timeout >= 20 min) and do NOT duplicate-submit while status is queued/in_progress. Failed tasks automatically incur $0 charge.",
+    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'muse-video-2' (Meta Muse Video 2.0, 720P $0.032/s, 4-30s, toggleable audio, up to 20 imgs / 5 videos / 5 audios $0 extra, ~2-6 min async queue), 'seedance-2.6' (720p/1080p/4K, 4-30s + full Omni-Ref video_urls), 'seedance-2.6-flash' (720p/1080p, 4-30s + full Omni-Ref video_urls), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Async render queue note: muse-video-2 (~2-6 min), seedance-2.6 / 2.6-flash, and kling-4.5-preview (~5-15 min) run on async production queues — poll with modelpop_get_generation_task every 15-30s (timeout >= 20 min) and do NOT duplicate-submit while status is queued/in_progress. Failed tasks automatically incur $0 charge.",
     {
       model: z
         .string()
         .min(1)
         .default("happywan")
-        .describe("Any enabled video model ID from modelpop_list_models (e.g. 'seedance-2.6', 'seedance-2.6-flash', 'kling-4.5-preview', 'magi-2', 'happywan', 'seedance-2.5', 'MiniMax-H3', 'wan3.0-video', 'grok-imagine-video-1.5')."),
+        .describe("Any enabled video model ID from modelpop_list_models (e.g. 'muse-video-2', 'seedance-2.6', 'seedance-2.6-flash', 'kling-4.5-preview', 'magi-2', 'happywan', 'seedance-2.5', 'MiniMax-H3', 'wan3.0-video', 'grok-imagine-video-1.5')."),
       prompt: z.string().min(1).describe("Motion / scene prompt."),
       duration: z
         .number()
