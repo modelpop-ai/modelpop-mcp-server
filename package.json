@@ -1,6 +1,6 @@
 {
   "name": "modelpop-mcp-server",
-  "version": "1.1.9",
+  "version": "1.1.10",
   "mcpName": "io.github.modelpop-ai/modelpop-mcp-server",
   "description": "Official Model Context Protocol (MCP) server for ModelPop AI — dynamic access to Meta Muse Video 2.0 ($0.032/s), Seedance 2.6 (4K) & 2.6-Flash, Kling 4.5 Preview (1080P 4-45s), Sand AI Magi-2, HappyWan (Wan 4), Seedance 2.5, MiniMax H3, Midjourney V8.2/V7 (no Discord), GPT Image 2.6, NanoBanana Pro/3, Wan 3.0, Grok Video & every newly added ModelPop model from Claude Code, Cursor, Windsurf, and Claude Desktop.",
   "type": "module",

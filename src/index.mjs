@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.8)
- * ===================================================================
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.10)
+ * ====================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
  * - Live catalog & pricing lookup (GET /api/pricing) — auto-discovers new models
  * - Image generation & editing (/v1/images/generations & /v1/images/edits): GPT Image 2.6,
  *   NanoBanana Pro/2.1/3, Seedream 5.5/5.0pro, Midjourney V8.2/V7, and any future image model
  * - Midjourney REST (No Discord): sync V8.2 (--hd 2K), V7, or async 4-image grid
- * - Unified Async Video (/v1/videos): Seedance 2.6 (720p/1080p/4K, 4-30s) & 2.6-Flash,
- *   Kling 4.5 Preview (1080P, 4-45s, native audio), Sand AI Magi-2 (1080P, 4-30s),
- *   HappyWan (Wan 4, 2-45s), Seedance 2.5/2.0, MiniMax H3 / H3-Max (4-30s),
- *   Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
+ * - Unified Async Video (/v1/videos): Meta Muse Video 2.0 (720P $0.032/s, 4-30s, 20 imgs/5 videos/5 audios),
+ *   Seedance 2.6 (720p/1080p/4K, 4-30s) & 2.6-Flash, Kling 4.5 Preview (1080P, 4-45s, native audio),
+ *   Sand AI Magi-2 (1080P, 4-30s), HappyWan (Wan 4, 2-45s), Seedance 2.5/2.0,
+ *   MiniMax H3 / H3-Max (4-30s), Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
  * - Unified Task Poller: automatically polls /v1/videos/{task_id} & /generations/{task_id}
  *
  * Environment:
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.9";
+export const SERVER_VERSION = "1.1.10";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -908,11 +908,11 @@ export function createServer() {
           message: "Duration must be an integer between 2 and 45 seconds (or -1 for HappyWan smart auto duration).",
         })
         .default(5)
-        .describe("Clip duration in seconds (Seedance 2.6 / 2.6-Flash / Magi-2: 4-30 integer; Kling 4.5 Preview: 4-45 integer; HappyWan: 2-45 or -1 auto; Seedance 2.5 / Wan 3.0 / MiniMax-H3: 4-30; Grok 1.5: 3-15)."),
+        .describe("Clip duration in seconds (Meta Muse Video 2.0 / Seedance 2.6 / 2.6-Flash / Magi-2: 4-30 integer, no -1; Kling 4.5 Preview: 4-45 integer; HappyWan: 2-45 or -1 auto; Seedance 2.5 / Wan 3.0 / MiniMax-H3: 4-30; Grok 1.5: 3-15)."),
       resolution: z
         .string()
         .optional()
-        .describe("Output resolution tier (e.g. '720p'/'1080p'/'4k' for Seedance 2.6; '720p'/'1080p' for Seedance 2.6-Flash; '1080P' for Kling 4.5 Preview & Magi-2; '480P'/'720P'/'1080P' for HappyWan & Wan 3.0; '768P'/'1080P'/'2K' for MiniMax-H3). Defaults automatically per model."),
+        .describe("Output resolution tier (e.g. '720P' only for Meta Muse Video 2.0 / muse-video-2; '720p'/'1080p'/'4k' for Seedance 2.6; '720p'/'1080p' for Seedance 2.6-Flash; '1080P' for Kling 4.5 Preview & Magi-2; '480P'/'720P'/'1080P' for HappyWan & Wan 3.0; '768P'/'1080P'/'2K' for MiniMax-H3). Defaults automatically per model."),
       aspect_ratio: z
         .string()
         .optional()
@@ -921,31 +921,31 @@ export function createServer() {
         .string()
         .url()
         .optional()
-        .describe("Optional starting keyframe / first-frame image URL for image-to-video."),
+        .describe("Optional starting keyframe / first-frame public HTTPS image URL for image-to-video (supported by muse-video-2, seedance-2.6, kling-4.5-preview, magi-2, happywan, etc.)."),
       last_frame_url: z
         .string()
         .url()
         .optional()
-        .describe("Optional ending keyframe / last-frame image URL (supported by Seedance 2.6/2.5, Kling 4.5 Preview, HappyWan, MiniMax-H3, Wan 3.0)."),
+        .describe("Optional ending keyframe / last-frame public HTTPS image URL (supported by Meta Muse Video 2.0 / muse-video-2, Seedance 2.6/2.5, Kling 4.5 Preview, Magi-2, HappyWan, MiniMax-H3, Wan 3.0)."),
       reference_images: z
         .array(z.string().url())
         .max(30)
         .optional()
-        .describe("Optional array of public HTTPS reference image URLs for subject/character consistency."),
+        .describe("Optional array of public HTTPS reference image URLs for subject/character consistency (muse-video-2 up to 20 at $0 extra; seedance-2.6 up to 30; seedance-2.6-flash / magi-2 up to 10; MiniMax-H3 up to 9 free)."),
       video_urls: z
         .array(z.string().url())
         .max(10)
         .optional()
-        .describe("Optional array of public HTTPS reference video URLs (supported by seedance-2.6 up to 10, seedance-2.6-flash up to 5; reference with @Video1/@Video2 in prompt)."),
+        .describe("Optional array of public HTTPS reference video URLs (supported by muse-video-2 up to 5 at $0 extra, seedance-2.6 up to 10, seedance-2.6-flash up to 5, magi-2 up to 5; reference with @Video1/@Video2 in prompt)."),
       audio_urls: z
         .array(z.string().url())
         .max(10)
         .optional()
-        .describe("Optional array of public HTTPS reference audio URLs (supported by seedance-2.6 up to 10, seedance-2.6-flash up to 5)."),
+        .describe("Optional array of public HTTPS reference audio URLs (supported by muse-video-2 up to 5 at $0 extra, seedance-2.6 up to 10, seedance-2.6-flash up to 5, magi-2 up to 5)."),
       generate_audio: z
         .boolean()
         .optional()
-        .describe("Optional native audio toggle where supported (always on for Seedance 2.6 & Kling 4.5 Preview)."),
+        .describe("Optional native audio toggle where supported (toggleable true/false on Meta Muse Video 2.0 / muse-video-2, Magi-2, HappyWan; always on for Seedance 2.6 & Kling 4.5 Preview)."),
     },
     {
       title: "Submit Async Video Generation Task",
