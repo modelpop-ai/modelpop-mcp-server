@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.10)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.11)
  * ====================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.10";
+export const SERVER_VERSION = "1.1.11";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -109,6 +109,41 @@ export function defaultVideoResolution(model) {
   return "720p";
 }
 
+function extractUrlString(raw, fieldName) {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw === "string") return raw.trim();
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    const candidate =
+      typeof raw.url === "string"
+        ? raw.url
+        : typeof raw.video_url?.url === "string"
+          ? raw.video_url.url
+          : typeof raw.audio_url?.url === "string"
+            ? raw.audio_url.url
+            : typeof raw.image_url?.url === "string"
+              ? raw.image_url.url
+              : null;
+    if (candidate !== null) return candidate.trim();
+  }
+  throw new Error(`${fieldName} must contain URL strings (or { url } objects), got invalid entry.`);
+}
+
+function collectUniqueUrls(fieldName, ...sources) {
+  const out = [];
+  const seen = new Set();
+  for (const src of sources) {
+    if (src === undefined || src === null) continue;
+    const items = Array.isArray(src) ? src : [src];
+    for (const raw of items) {
+      const clean = extractUrlString(raw, fieldName);
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
 export function buildVideoPayload({
   model,
   prompt,
@@ -120,6 +155,7 @@ export function buildVideoPayload({
   reference_images,
   audio_url,
   audio_urls,
+  reference_audios,
   audios: extraAudios,
   video_url,
   video_urls,
@@ -149,19 +185,10 @@ export function buildVideoPayload({
   const cleanRatio = ar && ar.toLowerCase() !== "auto" ? ar : "";
 
   const refs = Array.isArray(reference_images)
-    ? reference_images.map((u) => String(u || "").trim()).filter(Boolean)
+    ? reference_images.map((u) => extractUrlString(u, "reference_images")).filter(Boolean)
     : [];
-  const audios = [
-    ...(audio_url ? [String(audio_url).trim()] : []),
-    ...(Array.isArray(audio_urls) ? audio_urls.map((u) => String(u || "").trim()) : []),
-    ...(Array.isArray(extraAudios) ? extraAudios.map((u) => String(u || "").trim()) : []),
-  ].filter(Boolean);
-  const videos = [
-    ...(video_url ? [String(video_url).trim()] : []),
-    ...(Array.isArray(video_urls) ? video_urls.map((u) => String(u || "").trim()) : []),
-    ...(Array.isArray(extraVideos) ? extraVideos.map((u) => String(u || "").trim()) : []),
-    ...(Array.isArray(reference_videos) ? reference_videos.map((u) => String(u || "").trim()) : []),
-  ].filter(Boolean);
+  const audios = collectUniqueUrls("audio_urls", audio_url, audio_urls, reference_audios, extraAudios);
+  const videos = collectUniqueUrls("video_urls", video_url, video_urls, extraVideos, reference_videos);
   const firstFrame = (image_url || "").trim();
   const lastFrame = (last_frame_url || "").trim();
 
@@ -359,12 +386,18 @@ export function buildVideoPayload({
   }
 
   if (isHappyWan) {
-    for (const candidate of [firstFrame, lastFrame, ...refs]) {
-      if (candidate && candidate.startsWith("data:")) {
+    for (const candidate of [firstFrame, lastFrame, ...refs, ...videos, ...audios]) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
         throw new Error(
-          "HappyWan (happywan) requires public https:// image URLs (inline data: URIs are not supported)."
+          "HappyWan (happywan) requires public https:// media URLs (inline data: URIs and non-HTTPS URLs are not supported)."
         );
       }
+    }
+    if ((firstFrame || lastFrame) && (videos.length > 0 || audios.length > 0)) {
+      throw new Error("HappyWan cannot mix image_url/last_frame_url with reference video_urls or audio_urls.");
+    }
+    if (refs.length > 50) {
+      throw new Error("HappyWan (happywan) supports at most 50 reference images.");
     }
     if (duration !== 0) {
       payload.duration = duration;
@@ -377,10 +410,28 @@ export function buildVideoPayload({
     if (firstFrame) payload.first_frame = firstFrame;
     if (lastFrame) payload.last_frame = lastFrame;
     if (refs.length > 0) payload.reference_images = refs;
+    if (videos.length > 0) payload.videos = videos;
+    if (audios.length > 0) payload.audios = audios;
     return payload;
   }
 
   if (isSeedance) {
+    for (const candidate of [...videos, ...audios]) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
+        throw new Error(`${cleanModel} requires public https:// reference video/audio URLs.`);
+      }
+    }
+    if (lastFrame && (videos.length > 0 || audios.length > 0)) {
+      throw new Error(
+        `${cleanModel} does not allow mixing first/last frame with reference video_urls or audio_urls.`
+      );
+    }
+    if (videos.length > 3) {
+      throw new Error(`${cleanModel} supports at most 3 reference videos.`);
+    }
+    if (audios.length > 3) {
+      throw new Error(`${cleanModel} supports at most 3 reference audios.`);
+    }
     const normRes = effectiveRes.toLowerCase();
     if (duration > 0 || duration === -1) {
       payload.duration = duration;
@@ -412,11 +463,33 @@ export function buildVideoPayload({
       payload.input_reference = allImgs[0];
       payload.images = allImgs;
     }
+    if (videos.length > 0) {
+      payload.videos = videos;
+    }
+    if (audios.length > 0) {
+      payload.audio_urls = audios;
+      const audItems = audios.map((url) => ({
+        type: "audio_url",
+        audio_url: { url },
+        role: "reference_audio",
+      }));
+      meta.content = Array.isArray(meta.content) ? [...meta.content, ...audItems] : audItems;
+    }
     payload.metadata = meta;
     return payload;
   }
 
   if (isMiniMaxH3) {
+    for (const candidate of [...videos, ...audios]) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
+        throw new Error(`${cleanModel} requires public https:// reference video/audio URLs.`);
+      }
+    }
+    if (lower !== "minimax-h3-max" && videos.length > 0) {
+      throw new Error(
+        "MiniMax-H3 does not support reference video_urls (use MiniMax-H3-Max for reference video input)."
+      );
+    }
     if (duration > 0) {
       payload.duration = duration;
       payload.seconds = String(duration);
@@ -427,19 +500,29 @@ export function buildVideoPayload({
       payload.ratio = cleanRatio;
       meta.ratio = cleanRatio;
     }
-    if (firstFrame && !lastFrame && refs.length === 0) {
+    if (firstFrame && !lastFrame && refs.length === 0 && videos.length === 0 && audios.length === 0) {
       payload.input_reference = firstFrame;
-    } else if (firstFrame || lastFrame || refs.length > 0) {
+    } else if (firstFrame || lastFrame || refs.length > 0 || videos.length > 0 || audios.length > 0) {
       const content = [];
+      let imgCount = 0;
       if (firstFrame) {
         content.push({ type: "image_url", image_url: { url: firstFrame }, role: "first_frame" });
+        imgCount++;
       }
-      if (lastFrame && content.length < 9) {
+      if (lastFrame && imgCount < 9) {
         content.push({ type: "image_url", image_url: { url: lastFrame }, role: "last_frame" });
+        imgCount++;
       }
-      const remaining = Math.max(0, 9 - content.length);
-      for (const url of refs.slice(0, remaining)) {
+      for (const url of refs) {
+        if (imgCount >= 9) break;
         content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+        imgCount++;
+      }
+      for (const url of videos) {
+        content.push({ type: "video_url", video_url: { url } });
+      }
+      for (const url of audios) {
+        content.push({ type: "audio_url", audio_url: { url }, role: "reference_audio" });
       }
       meta.content = content;
     }
@@ -450,13 +533,24 @@ export function buildVideoPayload({
   }
 
   if (isWan3) {
-    if ((firstFrame || lastFrame) && refs.length > 0) {
+    for (const candidate of [...videos, ...audios]) {
+      if (candidate && !/^https:\/\//i.test(candidate)) {
+        throw new Error(`${cleanModel} requires public https:// reference video/audio URLs.`);
+      }
+    }
+    if ((firstFrame || lastFrame) && (refs.length > 0 || videos.length > 0 || audios.length > 0)) {
       throw new Error(
-        "Wan 3.0 does not allow combining first_frame/last_frame with reference_images in one request."
+        "wan3.0-video does not allow mixing image_url/last_frame_url with reference_images, video_urls, or audio_urls; use either first/last frames or reference media."
       );
     }
     if (lastFrame && !firstFrame) {
-      throw new Error("Wan 3.0 requires image_url (first_frame) whenever last_frame_url is provided.");
+      throw new Error("wan3.0-video requires image_url (first_frame) whenever last_frame_url is provided.");
+    }
+    if (videos.length > 5) {
+      throw new Error("wan3.0-video supports at most 5 reference videos.");
+    }
+    if (audios.length > 5) {
+      throw new Error("wan3.0-video supports at most 5 reference audios.");
     }
     if (duration !== 0) {
       payload.duration = duration;
@@ -465,21 +559,28 @@ export function buildVideoPayload({
     payload.resolution = effectiveRes.toUpperCase();
     if (cleanRatio) payload.ratio = cleanRatio;
     if (typeof generate_audio === "boolean") payload.audio = generate_audio;
-    if (firstFrame && !lastFrame && refs.length === 0) {
+    if (firstFrame && !lastFrame && refs.length === 0 && videos.length === 0 && audios.length === 0) {
       payload.input_reference = firstFrame;
-    } else if (firstFrame || refs.length > 0) {
+    } else if (firstFrame || lastFrame || refs.length > 0 || videos.length > 0 || audios.length > 0) {
       const allImgs = [firstFrame, lastFrame, ...refs].filter(Boolean);
-      payload.images = allImgs;
       const media = [];
       if (firstFrame) media.push({ type: "first_frame", url: firstFrame });
       if (lastFrame) media.push({ type: "last_frame", url: lastFrame });
-      for (const url of refs.slice(0, 10)) media.push({ type: "reference_image", url });
+      for (const url of refs) media.push({ type: "reference_image", url });
+      for (const url of videos) media.push({ type: "reference_video", url });
+      for (const url of audios) media.push({ type: "reference_audio", url });
+      if (allImgs.length > 0) payload.images = allImgs;
+      if (videos.length > 0) payload.video_urls = videos;
+      if (audios.length > 0) payload.audio_urls = audios;
       payload.metadata = { input: { media } };
     }
     return payload;
   }
 
   if (isGrok) {
+    if (videos.length > 0 || audios.length > 0) {
+      throw new Error("Grok Imagine Video does not support reference video_urls or audio_urls (images only).");
+    }
     const normRes = effectiveRes.toLowerCase();
     if (duration > 0) {
       payload.duration = duration;
@@ -507,6 +608,11 @@ export function buildVideoPayload({
   }
 
   // Universal fallback for future new video models (never duplicate image #1)
+  for (const candidate of [...videos, ...audios]) {
+    if (candidate && !/^https:\/\//i.test(candidate)) {
+      throw new Error(`${cleanModel} requires public https:// reference video/audio URLs.`);
+    }
+  }
   if (duration > 0) {
     payload.duration = duration;
     payload.seconds = String(duration);
@@ -519,6 +625,12 @@ export function buildVideoPayload({
     payload.input_reference = allImgs[0];
   } else if (allImgs.length > 1) {
     payload.images = allImgs;
+  }
+  if (videos.length > 0) {
+    payload.videos = videos;
+  }
+  if (audios.length > 0) {
+    payload.audios = audios;
   }
   return payload;
 }
@@ -688,12 +800,12 @@ export function createServer() {
   // 1. Live Pricing & Catalog Lookup (no API key required — auto-discovers every new model)
   server.tool(
     "modelpop_list_models",
-    "List all currently enabled frontier text, image, and video models (including Seedance 2.6 / 2.6-Flash, Kling 4.5 Preview, Sand AI Magi-2, HappyWan / Wan 4, Seedance 2.5, MiniMax-H3, Nano Banana 3, GPT Image 2.6, and all newly added models) with live pricing metadata from ModelPop AI (https://modelpop.dev/api/pricing). Does not require an API key.",
+    "List all currently enabled frontier text, image, and video models (including Meta Muse Video 2.0 / muse-video-2, Claude Fable 5.2 / Opus 5.6 / Sonnet 5.6, GPT-6.3 Astra, Seedance 2.6 / 2.6-Flash, Kling 4.5 Preview, Sand AI Magi-2, HappyWan / Wan 4, Seedance 2.5, MiniMax-H3, Nano Banana 3, GPT Image 2.6, and all newly added models) with live pricing metadata from ModelPop AI (https://modelpop.dev/api/pricing). Does not require an API key.",
     {
       query: z
         .string()
         .optional()
-        .describe("Optional case-insensitive substring filter (e.g. 'seedance-2.6', 'kling', 'magi-2', 'happywan', 'nano-banana-3', 'midjourney', 'minimax', 'wan', 'claude', 'gpt-image')."),
+        .describe("Optional case-insensitive substring filter (e.g. 'muse-video-2', 'claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'seedance-2.6', 'kling', 'magi-2', 'happywan', 'nano-banana-3', 'midjourney', 'minimax', 'wan', 'claude', 'gpt-image')."),
     },
     {
       title: "List ModelPop AI Models & Live Pricing",
@@ -893,13 +1005,13 @@ export function createServer() {
   // 4. Unified Async Video Generation (dynamic — supports HappyWan, Seedance, MiniMax H3, Wan 3.0, Grok & all future video models!)
   server.tool(
     "modelpop_generate_video",
-    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'muse-video-2' (Meta Muse Video 2.0, 720P $0.032/s, 4-30s, toggleable audio, up to 20 imgs / 5 videos / 5 audios $0 extra, ~2-6 min async queue), 'seedance-2.6' (720p/1080p/4K, 4-30s + full Omni-Ref video_urls), 'seedance-2.6-flash' (720p/1080p, 4-30s + full Omni-Ref video_urls), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Async render queue note: muse-video-2 (~2-6 min), seedance-2.6 / 2.6-flash, and kling-4.5-preview (~5-15 min) run on async production queues — poll with modelpop_get_generation_task every 15-30s (timeout >= 20 min) and do NOT duplicate-submit while status is queued/in_progress. Failed tasks automatically incur $0 charge.",
+    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'muse-video-2' (Meta Muse Video 2.0, 720P $0.032/s, 4-30s, toggleable audio, up to 20 imgs / 5 videos / 5 audios $0 extra, ~2-6 min async queue), 'seedance-2.6' (720p/1080p/4K, 4-30s + full Omni-Ref video_urls), 'seedance-2.6-flash' (720p/1080p, 4-30s + full Omni-Ref video_urls), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio, video_urls/audio_urls), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Async render queue note: muse-video-2 (~2-6 min), seedance-2.6 / 2.6-flash, and kling-4.5-preview (~5-15 min) run on async production queues — poll with modelpop_get_generation_task every 15-30s (timeout >= 20 min) and do NOT duplicate-submit while status is queued/in_progress. Failed tasks automatically incur $0 charge.",
     {
       model: z
         .string()
         .min(1)
         .default("happywan")
-        .describe("Any enabled video model ID from modelpop_list_models (e.g. 'muse-video-2', 'seedance-2.6', 'seedance-2.6-flash', 'kling-4.5-preview', 'magi-2', 'happywan', 'seedance-2.5', 'MiniMax-H3', 'wan3.0-video', 'grok-imagine-video-1.5')."),
+        .describe("Any enabled video model ID from modelpop_list_models (e.g. 'muse-video-2', 'seedance-2.6', 'seedance-2.6-flash', 'kling-4.5-preview', 'magi-2', 'happywan', 'seedance-2.5', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'grok-imagine-video-1.5')."),
       prompt: z.string().min(1).describe("Motion / scene prompt."),
       duration: z
         .number()
@@ -929,19 +1041,43 @@ export function createServer() {
         .describe("Optional ending keyframe / last-frame public HTTPS image URL (supported by Meta Muse Video 2.0 / muse-video-2, Seedance 2.6/2.5, Kling 4.5 Preview, Magi-2, HappyWan, MiniMax-H3, Wan 3.0)."),
       reference_images: z
         .array(z.string().url())
-        .max(30)
+        .max(50)
         .optional()
-        .describe("Optional array of public HTTPS reference image URLs for subject/character consistency (muse-video-2 up to 20 at $0 extra; seedance-2.6 up to 30; seedance-2.6-flash / magi-2 up to 10; MiniMax-H3 up to 9 free)."),
+        .describe("Optional array of public HTTPS reference image URLs for subject/character consistency (happywan up to 50; seedance-2.6 up to 30; muse-video-2 up to 20 at $0 extra; seedance-2.6-flash / magi-2 up to 10; MiniMax-H3 up to 9 free)."),
       video_urls: z
         .array(z.string().url())
         .max(10)
         .optional()
-        .describe("Optional array of public HTTPS reference video URLs (supported by muse-video-2 up to 5 at $0 extra, seedance-2.6 up to 10, seedance-2.6-flash up to 5, magi-2 up to 5; reference with @Video1/@Video2 in prompt)."),
+        .describe("Optional array of public HTTPS reference video URLs (supported by seedance-2.6 up to 10, seedance-2.6-flash / muse-video-2 / magi-2 / wan3.0-video up to 5, seedance-2.5/2.0 up to 3, happywan, and MiniMax-H3-Max; rejected cleanly on MiniMax-H3 standard, Kling 4.5, and Grok 1.5)."),
+      video_url: z
+        .string()
+        .optional()
+        .describe("Alias for a single reference video HTTPS URL (normalized into video_urls)."),
+      videos: z
+        .array(z.string())
+        .optional()
+        .describe("Alias for video_urls."),
+      reference_videos: z
+        .array(z.string())
+        .optional()
+        .describe("Alias for video_urls."),
       audio_urls: z
         .array(z.string().url())
         .max(10)
         .optional()
-        .describe("Optional array of public HTTPS reference audio URLs (supported by muse-video-2 up to 5 at $0 extra, seedance-2.6 up to 10, seedance-2.6-flash up to 5, magi-2 up to 5)."),
+        .describe("Optional array of public HTTPS reference audio URLs (supported by seedance-2.6 up to 10, seedance-2.6-flash / muse-video-2 / magi-2 / wan3.0-video up to 5, seedance-2.5/2.0 up to 3, happywan, and MiniMax-H3/H3-Max; rejected cleanly on Kling 4.5 and Grok 1.5)."),
+      audio_url: z
+        .string()
+        .optional()
+        .describe("Alias for a single reference audio HTTPS URL (normalized into audio_urls)."),
+      audios: z
+        .array(z.string())
+        .optional()
+        .describe("Alias for audio_urls."),
+      reference_audios: z
+        .array(z.string())
+        .optional()
+        .describe("Alias for audio_urls."),
       generate_audio: z
         .boolean()
         .optional()
@@ -986,7 +1122,7 @@ export function createServer() {
   // 5. Unified Async Task Poller (works for BOTH /v1/videos/{task_id} and /generations/{task_id})
   server.tool(
     "modelpop_get_generation_task",
-    "Check the status and output URLs of an async ModelPop AI video or image task. Supports unified video tasks (GET /v1/videos/{task_id} for Seedance 2.6/2.6-Flash, Kling 4.5 Preview, Magi-2, HappyWan, Seedance 2.5, MiniMax-H3, Wan 3.0, Grok, and future video models) and async generation tasks (GET /generations/{task_id} for Midjourney 4-grid). For cost-optimized async queue models (seedance-2.6, seedance-2.6-flash, kling-4.5-preview), typical completion is ~5 min (8-15 min peak) — poll every 15-30s up to >= 20 min before treating as stalled.",
+    "Check the status and output URLs of an async ModelPop AI video or image task. Supports unified video tasks (GET /v1/videos/{task_id} for Meta Muse Video 2.0 / muse-video-2, Seedance 2.6/2.6-Flash, Kling 4.5 Preview, Magi-2, HappyWan, Seedance 2.5, MiniMax-H3, Wan 3.0, Grok, and future video models) and async generation tasks (GET /generations/{task_id} for Midjourney 4-grid). For cost-optimized async queue models, typical completion is ~2-6 min on muse-video-2 and ~5 min (8-15 min peak) on seedance-2.6 / seedance-2.6-flash / kling-4.5-preview — poll every 15-30s up to >= 20 min before treating as stalled.",
     {
       task_id: z.string().min(1).describe("The task_id (or id) returned by modelpop_generate_video or modelpop_midjourney_imagine."),
       task_type: z

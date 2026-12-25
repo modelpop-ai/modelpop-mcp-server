@@ -248,7 +248,7 @@ test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 &
         image_url: "https://example.com/f1.png",
         reference_images: ["https://example.com/r1.png"],
       }),
-    /combining/i
+    /mixing/i
   );
   assert.throws(
     () => buildVideoPayload({ model: "wan3.0-video", prompt: "Orphan", last_frame_url: "https://example.com/f2.png" }),
@@ -490,6 +490,16 @@ test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints 
       assert.ok(tool.annotations, `${tool.name} must expose MCP tool annotations`);
       assert.equal(typeof tool.annotations.readOnlyHint, "boolean", `${tool.name} must define readOnlyHint`);
       assert.equal(typeof tool.annotations.destructiveHint, "boolean", `${tool.name} must define destructiveHint`);
+      assert.equal(
+        tool.inputSchema.additionalProperties,
+        undefined,
+        `${tool.name} must NOT emit additionalProperties (breaks Gemini/Vertex/OpenAI strict tool schemas)`
+      );
+      assert.equal(
+        JSON.stringify(tool.inputSchema).includes('"anyOf"'),
+        false,
+        `${tool.name} inputSchema must NOT emit anyOf`
+      );
     }
     const listTool = list.result.tools.find((t) => t.name === "modelpop_list_models");
     const pollTool = list.result.tools.find((t) => t.name === "modelpop_get_generation_task");
@@ -561,4 +571,327 @@ test("buildVideoPayload supports muse-video-2 (720P, 4-30s, first/last frame, 20
     () => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, audio_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/${i}.mp3`) }),
     /5 reference audios/
   );
+});
+
+test("buildVideoPayload zero-silent-drop video_urls/audio_urls parity with Hosted /mcp (dfb296f)", () => {
+  // 1) HappyWan forwards deduped videos/audios (incl. reference_audios alias), rejects http/DATA & frame+video mix
+  const hw = buildVideoPayload({
+    model: "happywan",
+    prompt: "motion transfer",
+    duration: 5,
+    resolution: "720p",
+    video_urls: ["https://example.com/v1.mp4", "https://example.com/v1.mp4"],
+    reference_audios: ["https://example.com/a1.mp3"],
+  });
+  assert.deepEqual(hw.videos, ["https://example.com/v1.mp4"]);
+  assert.deepEqual(hw.audios, ["https://example.com/a1.mp3"]);
+  assert.throws(
+    () => buildVideoPayload({ model: "happywan", prompt: "x", image_url: "DATA:image/png;base64,AAAA" }),
+    /https:\/\//i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "happywan", prompt: "x", video_urls: ["http://example.com/v.mp4"] }),
+    /https:\/\//i
+  );
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "happywan",
+        prompt: "mix",
+        image_url: "https://example.com/f1.png",
+        video_urls: ["https://example.com/v1.mp4"],
+      }),
+    /cannot mix/i
+  );
+
+  // 2) Seedance 2.5 forwards videos + audio_urls + metadata.content audio_url, caps <=3, rejects last_frame+media mix
+  const sd25 = buildVideoPayload({
+    model: "seedance-2.5",
+    prompt: "restyle motion",
+    duration: 5,
+    resolution: "720p",
+    video_urls: ["https://example.com/v1.mp4"],
+    audio_urls: ["https://example.com/a1.mp3"],
+  });
+  assert.deepEqual(sd25.videos, ["https://example.com/v1.mp4"]);
+  assert.deepEqual(sd25.audio_urls, ["https://example.com/a1.mp3"]);
+  assert.deepEqual(sd25.metadata.content, [
+    { type: "audio_url", audio_url: { url: "https://example.com/a1.mp3" }, role: "reference_audio" },
+  ]);
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "seedance-2.5",
+        prompt: "mix",
+        image_url: "https://example.com/f1.png",
+        last_frame_url: "https://example.com/f2.png",
+        video_urls: ["https://example.com/v1.mp4"],
+      }),
+    /mixing/i
+  );
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "seedance-2.5",
+        prompt: "too many vids",
+        video_urls: Array.from({ length: 4 }, (_, i) => `https://example.com/v${i}.mp4`),
+      }),
+    /at most 3 reference videos/i
+  );
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "seedance-2.5",
+        prompt: "too many auds",
+        audio_urls: Array.from({ length: 4 }, (_, i) => `https://example.com/a${i}.mp3`),
+      }),
+    /at most 3 reference audios/i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "seedance-2.5", prompt: "http vid", video_urls: ["http://example.com/v.mp4"] }),
+    /https:\/\//i
+  );
+
+  // 3) Wan 3.0 dual-writes video_urls/audio_urls + metadata.input.media WITHOUT empty images[], caps <=5, rejects mix
+  const wanV2V = buildVideoPayload({
+    model: "wan3.0-video",
+    prompt: "character dance",
+    duration: 5,
+    resolution: "720p",
+    video_urls: ["https://example.com/v1.mp4"],
+    audio_urls: ["https://example.com/a1.mp3"],
+  });
+  assert.equal("images" in wanV2V, false);
+  assert.deepEqual(wanV2V.video_urls, ["https://example.com/v1.mp4"]);
+  assert.deepEqual(wanV2V.audio_urls, ["https://example.com/a1.mp3"]);
+  assert.deepEqual(wanV2V.metadata.input.media, [
+    { type: "reference_video", url: "https://example.com/v1.mp4" },
+    { type: "reference_audio", url: "https://example.com/a1.mp3" },
+  ]);
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "wan3.0-video",
+        prompt: "mix",
+        image_url: "https://example.com/f1.png",
+        video_urls: ["https://example.com/v1.mp4"],
+      }),
+    /mixing/i
+  );
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "wan3.0-video",
+        prompt: "too many vids",
+        video_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/v${i}.mp4`),
+      }),
+    /at most 5 reference videos/i
+  );
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "wan3.0-video",
+        prompt: "too many auds",
+        audio_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/a${i}.mp3`),
+      }),
+    /at most 5 reference audios/i
+  );
+
+  // 4) MiniMax-H3-Max forwards video_url + audio_url into metadata.content (keeping 9-img cap independent); standard MiniMax-H3 rejects video_urls
+  const h3MaxV2V = buildVideoPayload({
+    model: "MiniMax-H3-Max",
+    prompt: "extend clip",
+    duration: 6,
+    resolution: "768P",
+    image_url: "https://example.com/f1.png",
+    last_frame_url: "https://example.com/f2.png",
+    reference_images: Array.from({ length: 9 }, (_, i) => `https://example.com/r${i}.png`),
+    video_urls: ["https://example.com/v1.mp4"],
+    audio_urls: ["https://example.com/a1.mp3"],
+  });
+  assert.equal(h3MaxV2V.input_reference, undefined);
+  assert.equal(h3MaxV2V.metadata.content.length, 11);
+  assert.deepEqual(h3MaxV2V.metadata.content[9], {
+    type: "video_url",
+    video_url: { url: "https://example.com/v1.mp4" },
+  });
+  assert.deepEqual(h3MaxV2V.metadata.content[10], {
+    type: "audio_url",
+    audio_url: { url: "https://example.com/a1.mp3" },
+    role: "reference_audio",
+  });
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "MiniMax-H3",
+        prompt: "no v2v on std",
+        video_urls: ["https://example.com/v1.mp4"],
+      }),
+    /MiniMax-H3-Max/i
+  );
+  const h3StdAudio = buildVideoPayload({
+    model: "MiniMax-H3",
+    prompt: "audio ref",
+    audio_urls: ["https://example.com/a1.mp3"],
+  });
+  assert.deepEqual(h3StdAudio.metadata.content, [
+    { type: "audio_url", audio_url: { url: "https://example.com/a1.mp3" }, role: "reference_audio" },
+  ]);
+
+  // 5) Grok 1.5 rejects video_urls and audio_urls; Kling 4.5 rejects videos/reference_audios aliases
+  assert.throws(
+    () => buildVideoPayload({ model: "grok-imagine-video-1.5", prompt: "x", video_urls: ["https://example.com/v1.mp4"] }),
+    /images only/i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "grok-imagine-video-1.5", prompt: "x", audio_urls: ["https://example.com/a1.mp3"] }),
+    /images only/i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "kling-4.5-preview", prompt: "x", videos: ["https://example.com/v1.mp4"] }),
+    /audio\/video/i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "kling-4.5-preview", prompt: "x", reference_audios: ["https://example.com/a1.mp3"] }),
+    /audio\/video/i
+  );
+
+  // 6) Future video model fallback forwards videos & audios, enforces https://, and unwraps {url} / rejects non-string garbage
+  const futureV2V = buildVideoPayload({
+    model: "future-video-model-9",
+    prompt: "future v2v",
+    video_urls: [{ url: "https://example.com/v1.mp4" }, { video_url: { url: "https://example.com/v1.mp4" } }],
+    audio_urls: [{ audio_url: { url: "https://example.com/a1.mp3" } }],
+  });
+  assert.deepEqual(futureV2V.videos, ["https://example.com/v1.mp4"]);
+  assert.deepEqual(futureV2V.audios, ["https://example.com/a1.mp3"]);
+
+  assert.throws(
+    () => buildVideoPayload({ model: "future-video-model-9", prompt: "x", video_urls: ["http://example.com/v.mp4"] }),
+    /https:\/\//i
+  );
+  for (const badEntry of [[{ foo: 1 }], [123], [true], 123]) {
+    assert.throws(
+      () => buildVideoPayload({ model: "future-video-model-9", prompt: "x", video_urls: badEntry }),
+      /URL strings/i
+    );
+  }
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "happywan",
+        prompt: "too many refs",
+        reference_images: Array.from({ length: 51 }, (_, i) => `https://example.com/r${i}.png`),
+      }),
+    /at most 50 reference images/i
+  );
+});
+
+test("MCP stdio tools/call enforces zero-silent-drop forwarding and $0 boundary rejections (incl. videos alias)", async () => {
+  const receivedBodies = [];
+  const mockApi = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      if (req.method === "POST" && req.url === "/v1/videos") {
+        receivedBodies.push(JSON.parse(raw));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: `vid_${receivedBodies.length}`, status: "queued" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise((resolve) => mockApi.listen(0, "127.0.0.1", resolve));
+  const mockBaseUrl = `http://127.0.0.1:${mockApi.address().port}`;
+
+  const proc = spawn(process.execPath, [ENTRY], {
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, MODELPOP_API_KEY: "sk-test-e2e-key", MODELPOP_BASE_URL: mockBaseUrl },
+  });
+
+  let buf = "";
+  const pending = new Map();
+  proc.stdout.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.id !== undefined && pending.has(msg.id)) {
+        pending.get(msg.id)(msg);
+        pending.delete(msg.id);
+      }
+    }
+  });
+
+  const rpc = (id, method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timeout on ${method} #${id}`)), 15_000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+      proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+
+  try {
+    await rpc(1, "initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "redteam-e2e", version: "1.0.0" },
+    });
+
+    // Valid V2V/A2V forwarding over real stdio JSON-RPC (4 models)
+    const validCases = [
+      {
+        args: { model: "happywan", prompt: "motion", duration: 5, resolution: "720p", video_urls: ["https://example.com/v1.mp4"], audio_urls: ["https://example.com/a1.mp3"] },
+        check: (b) => { assert.deepEqual(b.videos, ["https://example.com/v1.mp4"]); assert.deepEqual(b.audios, ["https://example.com/a1.mp3"]); },
+      },
+      {
+        args: { model: "seedance-2.5", prompt: "restyle", duration: 5, resolution: "720p", video_urls: ["https://example.com/v1.mp4"], audio_urls: ["https://example.com/a1.mp3"] },
+        check: (b) => { assert.deepEqual(b.videos, ["https://example.com/v1.mp4"]); assert.deepEqual(b.audio_urls, ["https://example.com/a1.mp3"]); assert.equal(b.metadata.content[0].type, "audio_url"); },
+      },
+      {
+        args: { model: "wan3.0-video", prompt: "dance", duration: 5, resolution: "720p", video_urls: ["https://example.com/v1.mp4"], audio_urls: ["https://example.com/a1.mp3"] },
+        check: (b) => { assert.deepEqual(b.video_urls, ["https://example.com/v1.mp4"]); assert.deepEqual(b.audio_urls, ["https://example.com/a1.mp3"]); assert.equal(b.metadata.input.media.length, 2); },
+      },
+      {
+        args: { model: "MiniMax-H3-Max", prompt: "extend", duration: 6, resolution: "768P", video_urls: ["https://example.com/v1.mp4"], audio_urls: ["https://example.com/a1.mp3"] },
+        check: (b) => { assert.equal(b.metadata.content.length, 2); assert.equal(b.metadata.content[0].type, "video_url"); assert.equal(b.metadata.content[1].type, "audio_url"); },
+      },
+    ];
+
+    let id = 10;
+    for (const tc of validCases) {
+      const before = receivedBodies.length;
+      const res = await rpc(id++, "tools/call", { name: "modelpop_generate_video", arguments: tc.args });
+      assert.equal(res.result.isError, undefined, `expected success for ${tc.args.model}: ${JSON.stringify(res)}`);
+      assert.equal(receivedBodies.length, before + 1);
+      tc.check(receivedBodies[receivedBodies.length - 1]);
+    }
+
+    // 7 boundary rejections over real stdio JSON-RPC MUST return isError:true and NEVER hit /v1/videos!
+    const rejectCases = [
+      { model: "MiniMax-H3", prompt: "no v2v", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "grok-imagine-video-1.5", prompt: "no v2v", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "grok-imagine-video-1.5", prompt: "no a2v", audio_urls: ["https://example.com/a1.mp3"] },
+      { model: "happywan", prompt: "mix", image_url: "https://example.com/f1.png", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "wan3.0-video", prompt: "mix", image_url: "https://example.com/f1.png", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "seedance-2.5", prompt: "mix flf", image_url: "https://example.com/f1.png", last_frame_url: "https://example.com/f2.png", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "kling-4.5-preview", prompt: "no videos alias", videos: ["https://example.com/v1.mp4"] },
+    ];
+
+    const countBeforeRejects = receivedBodies.length;
+    for (const badArgs of rejectCases) {
+      const res = await rpc(id++, "tools/call", { name: "modelpop_generate_video", arguments: badArgs });
+      assert.equal(res.result.isError, true, `expected isError:true for ${JSON.stringify(badArgs)}, got ${JSON.stringify(res)}`);
+      assert.equal(receivedBodies.length, countBeforeRejects, `must NOT call /v1/videos for ${JSON.stringify(badArgs)}`);
+    }
+  } finally {
+    proc.kill();
+    mockApi.close();
+  }
 });
