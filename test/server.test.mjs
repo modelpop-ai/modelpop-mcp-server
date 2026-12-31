@@ -461,23 +461,35 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
     /does not support reference images/i
   );
 
-  // Midjourney V9: 1K default, 2K --hd (without duplicating --hd=true), rejects 4K / --4k / >2560px / n>1 / >1 ref
+  // Midjourney V9: 4 pre-split PNGs/call (n=1 or n=4), 2K --hd (without duplicating --hd=true), up to 4 refs, rejects 4K / --4k / >2560px / invalid n / >4 refs
   const mjV9 = buildImagePayload({
     model: "midjourney-imagine-v9",
     prompt: "alpine pavilion --hd=true",
     resolution: "2K",
     image: "https://example.com/ref.png",
-    n: 1,
+    n: 4,
   });
   assert.equal(mjV9.body.prompt, "alpine pavilion --hd=true");
   assert.equal(mjV9.body.image, "https://example.com/ref.png");
-  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", n: 2 }), /n>1/);
+  const mjV9MultiRef = buildImagePayload({
+    model: "midjourney-imagine-v9",
+    prompt: "alpine pavilion",
+    images: ["https://example.com/1.png", "https://example.com/2.png"],
+    n: 1,
+  });
+  assert.deepEqual(mjV9MultiRef.body.images, ["https://example.com/1.png", "https://example.com/2.png"]);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", n: 2 }), /n=1 \/ n=4/);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", resolution: "4K" }), /4K/);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --4k" }), /4K/);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", size: "4096x4096" }), /2560/);
   assert.throws(
-    () => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", images: ["https://example.com/1.png", "https://example.com/2.png"] }),
-    /at most 1 reference/i
+    () =>
+      buildImagePayload({
+        model: "midjourney-imagine-v9",
+        prompt: "cat",
+        images: [1, 2, 3, 4, 5].map((i) => `https://example.com/${i}.png`),
+      }),
+    /at most 4 reference/i
   );
 });
 

@@ -7,7 +7,7 @@
  * - Live catalog & pricing lookup (GET /api/pricing) — auto-discovers new models
  * - Image generation & editing (/v1/images/generations & /v1/images/edits): GPT Image 2.6,
  *   NanoBanana Pro/2.1/3, Seedream 5.5/5.0pro, Midjourney V9/V8.2/V7, and any future image model
- * - Midjourney REST (No Discord): sync V9 (1 standalone artwork, --hd 2K), V8.2 (--hd 2K), V7, or async 4-image grid
+ * - Midjourney REST (No Discord): sync V9 (4 pre-split PNGs/call, --hd 2K), V8.2 (--hd 2K), V7, or async 4-image grid
  * - Unified Async Video (/v1/videos): Meta Muse Video 2.0 (720P $0.032/s, 4-30s, 20 imgs/5 videos/5 audios),
  *   Seedance 2.6 (720p/1080p/4K, 4-30s) & 2.6-Flash, Kling 4.5 Preview (1080P, 4-45s, native audio),
  *   Sand AI Magi-2 (1080P, 4-30s), HappyWan (Wan 4, 4-45s), Seedance 2.5/2.0,
@@ -737,8 +737,8 @@ export function buildImagePayload({
     }
   }
   if (lower === "midjourney-imagine-v9") {
-    if (Number(n) !== 1) {
-      throw new Error("midjourney-imagine-v9 returns 1 standalone artwork per call (n>1 is not supported; use n=1).");
+    if (Number(n) !== 1 && Number(n) !== 4) {
+      throw new Error("midjourney-imagine-v9 returns 4 standalone PNGs per call (omit n or set n=1 / n=4).");
     }
     const normRes = String(resolution || "").trim().toUpperCase();
     const sizeMatch = /^\s*(\d{3,5})\s*[xX*×]\s*(\d{3,5})\s*$/.exec(String(size || ""));
@@ -749,8 +749,11 @@ export function buildImagePayload({
       );
     }
   }
-  if (isSyncMj && referenceImages.length > 1) {
-    throw new Error(`${cleanModel} supports at most 1 reference image URL.`);
+  if (isSyncMj) {
+    const maxMjRefs = lower === "midjourney-imagine-v7" ? 1 : 4;
+    if (referenceImages.length > maxMjRefs) {
+      throw new Error(`${cleanModel} supports at most ${maxMjRefs} reference image URL(s).`);
+    }
   }
   if (isAsyncMj && referenceImages.length > 0) {
     throw new Error(
@@ -811,7 +814,11 @@ export function buildImagePayload({
 
   const useMultipart = !isMj && !isSeedream && referenceImages.length > 0;
   if (referenceImages.length > 0 && !useMultipart) {
-    body.image = referenceImages.length === 1 ? referenceImages[0] : referenceImages;
+    if (isSyncMj && referenceImages.length > 1) {
+      body.images = referenceImages;
+    } else {
+      body.image = referenceImages.length === 1 ? referenceImages[0] : referenceImages;
+    }
   }
 
   return {
@@ -1016,7 +1023,7 @@ export function createServer() {
   // 3. Dedicated Midjourney REST (No Discord)
   server.tool(
     "modelpop_midjourney_imagine",
-    "Call Midjourney over REST without Discord via ModelPop AI. Supports sync 'midjourney-imagine-v9' (1 standalone artwork, --thinking/$0, --hd 2K), sync 'midjourney-imagine-v8.2' (4 separate HD images, add '--hd' for native 2K), sync 'midjourney-imagine-v7', async 'midjourney-imagine' (4-image grid), or any future Midjourney model ID.",
+    "Call Midjourney over REST without Discord via ModelPop AI. Supports sync 'midjourney-imagine-v9' (4 pre-split PNGs/call, $0.196 1K / $0.300 2K --hd, --thinking/$0), sync 'midjourney-imagine-v8.2' (4 separate HD images, add '--hd' for native 2K), sync 'midjourney-imagine-v7', async 'midjourney-imagine' (4-image grid), or any future Midjourney model ID.",
     {
       model: z
         .string()
