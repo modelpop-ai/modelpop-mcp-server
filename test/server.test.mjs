@@ -477,7 +477,10 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
     size: "2752x1536",
     n: 4,
   });
-  assert.match(mjV9Wide2K.body.prompt, /--hd$/);
+  assert.match(mjV9Wide2K.body.prompt, /--ar 16:9 --hd$/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v8.2", prompt: "cat", resolution: "4K" }), /4K/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v8.2", prompt: "cat --4k" }), /4K/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v8.2", prompt: "cat", size: "3200x1800" }), /3200/);
   const mjV9MultiRef = buildImagePayload({
     model: "midjourney-imagine-v9",
     prompt: "alpine pavilion",

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.13)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.14)
  * ====================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.13";
+export const SERVER_VERSION = "1.1.14";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -718,6 +718,33 @@ function hasActiveMjFlag(prompt, flagNames) {
   return inspectMjFlag(prompt, flagNames).active;
 }
 
+function inferMjAspectRatioFromSize(width, height) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || width === height) {
+    return "";
+  }
+  const ratio = width / height;
+  const canonical = [
+    ["16:9", 16 / 9],
+    ["9:16", 9 / 16],
+    ["21:9", 21 / 9],
+    ["9:21", 9 / 21],
+    ["3:2", 3 / 2],
+    ["2:3", 2 / 3],
+    ["4:3", 4 / 3],
+    ["3:4", 3 / 4],
+    ["5:4", 5 / 4],
+    ["4:5", 4 / 5],
+  ];
+  for (const [label, target] of canonical) {
+    if (Math.abs(ratio - target) / target <= 0.025) {
+      return label;
+    }
+  }
+  const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+  const g = gcd(Math.round(width), Math.round(height)) || 1;
+  return `${Math.round(width) / g}:${Math.round(height) / g}`;
+}
+
 export function buildImagePayload({
   model,
   prompt,
@@ -750,7 +777,9 @@ export function buildImagePayload({
 
   const normRes = String(resolution || "").trim().toUpperCase();
   const sizeMatch = /^\s*(\d{3,5})\s*[xX*×]\s*(\d{3,5})\s*$/.exec(String(size || ""));
-  const sizeMaxSide = sizeMatch ? Math.max(Number(sizeMatch[1]), Number(sizeMatch[2])) : 0;
+  const sizeW = sizeMatch ? Number(sizeMatch[1]) : 0;
+  const sizeH = sizeMatch ? Number(sizeMatch[2]) : 0;
+  const sizeMaxSide = sizeMatch ? Math.max(sizeW, sizeH) : 0;
 
   if (isSyncMj && Number(n) !== 1 && Number(n) !== 4) {
     throw new Error(`${cleanModel} returns 4 standalone PNGs per call (omit n or set n=1 / n=4).`);
@@ -777,7 +806,7 @@ export function buildImagePayload({
       );
     }
   }
-  if (lower === "midjourney-imagine-v9") {
+  if (lower === "midjourney-imagine-v9" || lower === "midjourney-imagine-v8.2") {
     const sizeIs4k = sizeMaxSide >= 3200;
     if (
       normRes === "4K" ||
@@ -786,11 +815,9 @@ export function buildImagePayload({
       sizeIs4k
     ) {
       throw new Error(
-        "midjourney-imagine-v9 supports 1K (default) and 2K (--hd) only; 4K / >=3200px output is not supported."
+        `${cleanModel} supports 1K (default) and 2K (--hd) only; 4K / >=3200px output is not supported.`
       );
     }
-  }
-  if (lower === "midjourney-imagine-v9" || lower === "midjourney-imagine-v8.2") {
     const hdFlag = inspectMjFlag(cleanPrompt, ["hd"]);
     if (normRes === "1K" && (sizeMaxSide >= 1800 || hdFlag.active)) {
       throw new Error(`${cleanModel} has conflicting resolution (1K) and 2K/--hd parameters.`);
@@ -825,7 +852,7 @@ export function buildImagePayload({
   if (isMj) {
     const cleanAr = aspect_ratio && aspect_ratio.trim() && aspect_ratio.trim().toLowerCase() !== "auto"
       ? aspect_ratio.trim()
-      : "";
+      : inferMjAspectRatioFromSize(sizeW, sizeH);
     if (cleanAr && !/(?:^|[\s,;])--(?:ar|aspect)(?:=[^\s,;]+)?(?:$|[\s,;])/i.test(effectivePrompt)) {
       effectivePrompt = `${effectivePrompt} --ar ${cleanAr}`;
     }
