@@ -693,6 +693,31 @@ export function buildVideoPayload({
   return payload;
 }
 
+function inspectMjFlag(prompt, flagNames) {
+  const tokens = String(prompt || "").split(/[\s,;]+/).filter(Boolean);
+  let present = false;
+  let active = false;
+  for (const raw of tokens) {
+    const low = raw.toLowerCase();
+    for (const name of flagNames) {
+      const prefix = `--${name}`;
+      if (low === prefix) {
+        present = true;
+        active = true;
+      } else if (low.startsWith(`${prefix}=`)) {
+        present = true;
+        const val = low.slice(prefix.length + 1).trim();
+        active = !["false", "0", "no", "off"].includes(val);
+      }
+    }
+  }
+  return { present, active };
+}
+
+function hasActiveMjFlag(prompt, flagNames) {
+  return inspectMjFlag(prompt, flagNames).active;
+}
+
 export function buildImagePayload({
   model,
   prompt,
@@ -723,30 +748,55 @@ export function buildImagePayload({
   const isSeedream = lower.includes("seedream");
   const isUnifiedClarity = lower.startsWith("gpt-image-2") || lower.startsWith("nano-banana");
 
+  const normRes = String(resolution || "").trim().toUpperCase();
+  const sizeMatch = /^\s*(\d{3,5})\s*[xX*×]\s*(\d{3,5})\s*$/.exec(String(size || ""));
+  const sizeMaxSide = sizeMatch ? Math.max(Number(sizeMatch[1]), Number(sizeMatch[2])) : 0;
+
+  if (isSyncMj && Number(n) !== 1 && Number(n) !== 4) {
+    throw new Error(`${cleanModel} returns 4 standalone PNGs per call (omit n or set n=1 / n=4).`);
+  }
+
   if (lower === "midjourney-imagine-v7") {
-    const badFlags = ["--hd", "--cref", "--stop"].filter((flag) =>
-      new RegExp(`(?:^|[\\s,;])${flag.replace("-", "\\-")}(?:=[^\\s,;]+)?(?:$|[\\s,;])`, "i").test(cleanPrompt)
-    );
-    if (resolution && resolution.trim().toUpperCase() === "2K" && !badFlags.includes("--hd")) {
-      badFlags.push("--hd (resolution=2K)");
+    const badFlags = [];
+    if (hasActiveMjFlag(cleanPrompt, ["hd"])) badFlags.push("--hd");
+    if (hasActiveMjFlag(cleanPrompt, ["4k", "uhd"])) badFlags.push("--4k");
+    for (const flag of ["--cref", "--stop"]) {
+      if (new RegExp(`(?:^|[\\s,;])${flag.replace("-", "\\-")}(?:=[^\\s,;]+)?(?:$|[\\s,;])`, "i").test(cleanPrompt)) {
+        badFlags.push(flag);
+      }
+    }
+    if ((normRes === "2K" || normRes === "4K") && !badFlags.includes("--hd")) {
+      badFlags.push(`--hd (resolution=${normRes})`);
+    }
+    if (sizeMaxSide >= 1800 && !badFlags.includes("--hd")) {
+      badFlags.push(`--hd (size=${size})`);
     }
     if (badFlags.length > 0) {
       throw new Error(
-        `midjourney-imagine-v7 does not support ${badFlags.join(", ")} (HTTP 400 at $0 charge). Remove unsupported flags/2K resolution or switch to midjourney-imagine-v9 or midjourney-imagine-v8.2.`
+        `midjourney-imagine-v7 does not support ${badFlags.join(", ")} (HTTP 400 at $0 charge). Remove unsupported flags/2K/4K resolution or switch to midjourney-imagine-v9 or midjourney-imagine-v8.2.`
       );
     }
   }
   if (lower === "midjourney-imagine-v9") {
-    if (Number(n) !== 1 && Number(n) !== 4) {
-      throw new Error("midjourney-imagine-v9 returns 4 standalone PNGs per call (omit n or set n=1 / n=4).");
-    }
-    const normRes = String(resolution || "").trim().toUpperCase();
-    const sizeMatch = /^\s*(\d{3,5})\s*[xX*×]\s*(\d{3,5})\s*$/.exec(String(size || ""));
-    const sizeOver2k = sizeMatch && (Number(sizeMatch[1]) > 2560 || Number(sizeMatch[2]) > 2560);
-    if (normRes === "4K" || /(?:^|[\s,;])--(?:4k|uhd)(?:=[^\s,;]+)?(?:$|[\s,;])/i.test(cleanPrompt) || sizeOver2k) {
+    const sizeIs4k = sizeMaxSide >= 3200;
+    if (
+      normRes === "4K" ||
+      hasActiveMjFlag(cleanPrompt, ["4k", "uhd"]) ||
+      /4k|uhd/i.test(String(size || "")) ||
+      sizeIs4k
+    ) {
       throw new Error(
-        "midjourney-imagine-v9 supports 1K (default) and 2K (--hd) only; 4K / >2560px output is not supported."
+        "midjourney-imagine-v9 supports 1K (default) and 2K (--hd) only; 4K / >=3200px output is not supported."
       );
+    }
+  }
+  if (lower === "midjourney-imagine-v9" || lower === "midjourney-imagine-v8.2") {
+    const hdFlag = inspectMjFlag(cleanPrompt, ["hd"]);
+    if (normRes === "1K" && (sizeMaxSide >= 1800 || hdFlag.active)) {
+      throw new Error(`${cleanModel} has conflicting resolution (1K) and 2K/--hd parameters.`);
+    }
+    if (normRes === "2K" && hdFlag.present && !hdFlag.active) {
+      throw new Error(`${cleanModel} has conflicting resolution (2K) and disabled --hd flag.`);
     }
   }
   if (isSyncMj) {
@@ -782,9 +832,8 @@ export function buildImagePayload({
     if (
       isSyncMj &&
       lower !== "midjourney-imagine-v7" &&
-      resolution &&
-      resolution.trim().toUpperCase() === "2K" &&
-      !/(?:^|[\s,;])--hd(?:=[^\s,;]+)?(?:$|[\s,;])/i.test(effectivePrompt)
+      (normRes === "2K" || (sizeMaxSide >= 1800 && sizeMaxSide < 3200)) &&
+      !hasActiveMjFlag(effectivePrompt, ["hd"])
     ) {
       effectivePrompt = `${effectivePrompt} --hd`;
     }
@@ -942,7 +991,7 @@ export function createServer() {
   // 2. General Image Generation (dynamic — supports all current & future image models)
   server.tool(
     "modelpop_generate_image",
-    "Generate or edit images via ModelPop AI (/v1/images/generations & /v1/images/edits) using ANY enabled image model returned by modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v9', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Supports single (`image`) or multi-image (`images[]`, up to 14 refs; sync Midjourney max 1 ref) editing. Failed jobs automatically incur $0 charge.",
+    "Generate or edit images via ModelPop AI (/v1/images/generations & /v1/images/edits) using ANY enabled image model returned by modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v9', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Supports single (`image`) or multi-image (`images[]`, up to 14 refs; Midjourney V9/V8.2 up to 4 refs, V7 max 1 ref) editing. Failed jobs automatically incur $0 charge.",
     {
       model: z
         .string()
@@ -972,7 +1021,7 @@ export function createServer() {
         .max(14)
         .optional()
         .describe("Optional array of up to 14 public reference image URLs for multi-image editing (e.g. nano-banana-3, nano-banana-pro, gpt-image-2.6, Seedream5.5)."),
-      n: z.number().int().min(1).max(4).default(1).describe("Number of outputs (keep 1 for Midjourney & Seedream models)."),
+      n: z.number().int().min(1).max(4).default(1).describe("Number of outputs (1 for Seedream & async Midjourney; 1 or 4 for sync Midjourney V9/V8.2/V7, which always returns 4 standalone PNGs per call)."),
     },
     {
       title: "Generate or Edit Image",
@@ -1038,6 +1087,11 @@ export function createServer() {
         .string()
         .optional()
         .describe("Optional single reference image URL for image-to-image / style reference."),
+      images: z
+        .array(z.string().min(1))
+        .max(4)
+        .optional()
+        .describe("Optional reference image URLs (up to 4 on midjourney-imagine-v9 / v8.2; max 1 on v7)."),
     },
     {
       title: "Generate Midjourney Image (No Discord)",
@@ -1046,8 +1100,8 @@ export function createServer() {
       idempotentHint: false,
       openWorldHint: true,
     },
-    async ({ model, prompt, image }) => {
-      const built = buildImagePayload({ model, prompt, image, n: 1 });
+    async ({ model, prompt, image, images }) => {
+      const built = buildImagePayload({ model, prompt, image, images, n: 4 });
       if (built.isAsyncMj) {
         const res = await apiRequest(built.endpoint, {
           method: "POST",

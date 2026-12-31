@@ -461,7 +461,7 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
     /does not support reference images/i
   );
 
-  // Midjourney V9: 4 pre-split PNGs/call (n=1 or n=4), 2K --hd (without duplicating --hd=true), up to 4 refs, rejects 4K / --4k / >2560px / invalid n / >4 refs
+  // Midjourney V9: 4 pre-split PNGs/call (n=1 or n=4), 2K --hd (without duplicating --hd=true), allows 16:9 2K (2752x1536) & --4k=false, up to 4 refs, rejects 4K / --4k / >=3200px / invalid n / >4 refs
   const mjV9 = buildImagePayload({
     model: "midjourney-imagine-v9",
     prompt: "alpine pavilion --hd=true",
@@ -471,6 +471,13 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
   });
   assert.equal(mjV9.body.prompt, "alpine pavilion --hd=true");
   assert.equal(mjV9.body.image, "https://example.com/ref.png");
+  const mjV9Wide2K = buildImagePayload({
+    model: "midjourney-imagine-v9",
+    prompt: "alpine pavilion --4k=false --hd=false",
+    size: "2752x1536",
+    n: 4,
+  });
+  assert.match(mjV9Wide2K.body.prompt, /--hd$/);
   const mjV9MultiRef = buildImagePayload({
     model: "midjourney-imagine-v9",
     prompt: "alpine pavilion",
@@ -479,9 +486,21 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
   });
   assert.deepEqual(mjV9MultiRef.body.images, ["https://example.com/1.png", "https://example.com/2.png"]);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", n: 2 }), /n=1 \/ n=4/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v8.2", prompt: "cat", n: 2 }), /n=1 \/ n=4/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v7", prompt: "cat", resolution: "4K" }), /--hd/i);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v7", prompt: "cat", size: "2048x2048" }), /--hd/i);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", resolution: "4K" }), /4K/);
-  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --4k" }), /4K/);
-  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", size: "4096x4096" }), /2560/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --4k=false --4k" }), /4K/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", size: "3200x1800" }), /3200/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", size: "4096x4096" }), /3200/);
+  assert.throws(
+    () => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --hd", resolution: "1K" }),
+    /conflicting resolution \(1K\)/i
+  );
+  assert.throws(
+    () => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --hd=false", resolution: "2K" }),
+    /conflicting resolution \(2K\)/i
+  );
   assert.throws(
     () =>
       buildImagePayload({
