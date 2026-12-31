@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.12)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.13)
  * ====================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.12";
+export const SERVER_VERSION = "1.1.13";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -795,12 +795,12 @@ export function buildImagePayload({
     if (normRes === "1K" && (sizeMaxSide >= 1800 || hdFlag.active)) {
       throw new Error(`${cleanModel} has conflicting resolution (1K) and 2K/--hd parameters.`);
     }
-    if (normRes === "2K" && hdFlag.present && !hdFlag.active) {
-      throw new Error(`${cleanModel} has conflicting resolution (2K) and disabled --hd flag.`);
+    if ((normRes === "2K" || (sizeMaxSide >= 1800 && sizeMaxSide < 3200)) && hdFlag.present && !hdFlag.active) {
+      throw new Error(`${cleanModel} has conflicting resolution/size (2K) and disabled --hd flag.`);
     }
   }
   if (isSyncMj) {
-    const maxMjRefs = lower === "midjourney-imagine-v7" ? 1 : 4;
+    const maxMjRefs = 4;
     if (referenceImages.length > maxMjRefs) {
       throw new Error(`${cleanModel} supports at most ${maxMjRefs} reference image URL(s).`);
     }
@@ -991,7 +991,7 @@ export function createServer() {
   // 2. General Image Generation (dynamic — supports all current & future image models)
   server.tool(
     "modelpop_generate_image",
-    "Generate or edit images via ModelPop AI (/v1/images/generations & /v1/images/edits) using ANY enabled image model returned by modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v9', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Supports single (`image`) or multi-image (`images[]`, up to 14 refs; Midjourney V9/V8.2 up to 4 refs, V7 max 1 ref) editing. Failed jobs automatically incur $0 charge.",
+    "Generate or edit images via ModelPop AI (/v1/images/generations & /v1/images/edits) using ANY enabled image model returned by modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v9', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Supports single (`image`) or multi-image (`images[]`, up to 14 refs; Midjourney V9/V8.2/V7 up to 4 refs) editing. Failed jobs automatically incur $0 charge.",
     {
       model: z
         .string()
@@ -1091,7 +1091,7 @@ export function createServer() {
         .array(z.string().min(1))
         .max(4)
         .optional()
-        .describe("Optional reference image URLs (up to 4 on midjourney-imagine-v9 / v8.2; max 1 on v7)."),
+        .describe("Optional reference image URLs (up to 4 on midjourney-imagine-v9 / v8.2 / v7)."),
     },
     {
       title: "Generate Midjourney Image (No Discord)",

@@ -473,7 +473,7 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
   assert.equal(mjV9.body.image, "https://example.com/ref.png");
   const mjV9Wide2K = buildImagePayload({
     model: "midjourney-imagine-v9",
-    prompt: "alpine pavilion --4k=false --hd=false",
+    prompt: "alpine pavilion --4k=false",
     size: "2752x1536",
     n: 4,
   });
@@ -485,6 +485,13 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
     n: 1,
   });
   assert.deepEqual(mjV9MultiRef.body.images, ["https://example.com/1.png", "https://example.com/2.png"]);
+  const mjV7MultiRef = buildImagePayload({
+    model: "midjourney-imagine-v7",
+    prompt: "alpine pavilion",
+    images: ["https://example.com/1.png", "https://example.com/2.png", "https://example.com/3.png", "https://example.com/4.png"],
+    n: 4,
+  });
+  assert.equal(mjV7MultiRef.body.images.length, 4);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", n: 2 }), /n=1 \/ n=4/);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v8.2", prompt: "cat", n: 2 }), /n=1 \/ n=4/);
   assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v7", prompt: "cat", resolution: "4K" }), /--hd/i);
@@ -499,7 +506,20 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
   );
   assert.throws(
     () => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --hd=false", resolution: "2K" }),
-    /conflicting resolution \(2K\)/i
+    /conflicting resolution\/size \(2K\)/i
+  );
+  assert.throws(
+    () => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --hd=false", size: "2752x1536" }),
+    /conflicting resolution\/size \(2K\)/i
+  );
+  assert.throws(
+    () =>
+      buildImagePayload({
+        model: "midjourney-imagine-v7",
+        prompt: "cat",
+        images: [1, 2, 3, 4, 5].map((i) => `https://example.com/${i}.png`),
+      }),
+    /at most 4 reference/i
   );
   assert.throws(
     () =>
