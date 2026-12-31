@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.11)
+ * ModelPop AI — Official Model Context Protocol (MCP) Server (v1.1.12)
  * ====================================================================
  * Gives Claude Code, Cursor, Windsurf, Cline, and Claude Desktop direct access to
  * ModelPop AI's entire live frontier catalog (including every newly added model):
  * - Live catalog & pricing lookup (GET /api/pricing) — auto-discovers new models
  * - Image generation & editing (/v1/images/generations & /v1/images/edits): GPT Image 2.6,
- *   NanoBanana Pro/2.1/3, Seedream 5.5/5.0pro, Midjourney V8.2/V7, and any future image model
- * - Midjourney REST (No Discord): sync V8.2 (--hd 2K), V7, or async 4-image grid
+ *   NanoBanana Pro/2.1/3, Seedream 5.5/5.0pro, Midjourney V9/V8.2/V7, and any future image model
+ * - Midjourney REST (No Discord): sync V9 (1 standalone artwork, --hd 2K), V8.2 (--hd 2K), V7, or async 4-image grid
  * - Unified Async Video (/v1/videos): Meta Muse Video 2.0 (720P $0.032/s, 4-30s, 20 imgs/5 videos/5 audios),
  *   Seedance 2.6 (720p/1080p/4K, 4-30s) & 2.6-Flash, Kling 4.5 Preview (1080P, 4-45s, native audio),
- *   Sand AI Magi-2 (1080P, 4-30s), HappyWan (Wan 4, 2-45s), Seedance 2.5/2.0,
- *   MiniMax H3 / H3-Max (4-30s), Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
+ *   Sand AI Magi-2 (1080P, 4-30s), HappyWan (Wan 4, 4-45s), Seedance 2.5/2.0,
+ *   MiniMax H3 (4-15s) / H3-Max (4-30s), Wan 3.0 / Prime, Grok Imagine Video 1.5, and any future video model
  * - Unified Task Poller: automatically polls /v1/videos/{task_id} & /generations/{task_id}
  *
  * Environment:
@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
-export const SERVER_VERSION = "1.1.11";
+export const SERVER_VERSION = "1.1.12";
 const BASE_URL = (process.env.MODELPOP_BASE_URL || "https://modelpop.dev").replace(/\/+$/, "");
 
 const ASYNC_MIDJOURNEY_MODELS = new Set([
@@ -176,7 +176,7 @@ export function buildVideoPayload({
   const isHappyWan = lower === "happywan";
   const isMagi2 = lower === "magi-2";
   const isMiniMaxH3 = lower.includes("minimax-h3");
-  const isSeedance = !isSeedance26 && (lower.includes("seedance") || lower.includes("artsdance"));
+  const isSeedance = !isSeedance26 && lower.includes("seedance");
   const isWan3 = /wan[.-]?[23]/.test(lower);
   const isGrok = lower.includes("grok");
 
@@ -189,8 +189,8 @@ export function buildVideoPayload({
     : [];
   const audios = collectUniqueUrls("audio_urls", audio_url, audio_urls, reference_audios, extraAudios);
   const videos = collectUniqueUrls("video_urls", video_url, video_urls, extraVideos, reference_videos);
-  const firstFrame = (image_url || "").trim();
-  const lastFrame = (last_frame_url || "").trim();
+  const firstFrame = extractUrlString(image_url, "image_url");
+  const lastFrame = extractUrlString(last_frame_url, "last_frame_url");
 
   const payload = {
     model: cleanModel,
@@ -206,6 +206,12 @@ export function buildVideoPayload({
     if (effectiveRes.toUpperCase() !== "720P") {
       throw new Error(`Meta Muse Video 2.0 (muse-video-2) supports 720P resolution only (got ${effectiveRes}).`);
     }
+    const allowedMuseRatios = new Set(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
+    if (cleanRatio && cleanRatio.toLowerCase() !== "adaptive" && !allowedMuseRatios.has(cleanRatio)) {
+      throw new Error(
+        `Meta Muse Video 2.0 (muse-video-2) supports aspect ratios 16:9, 9:16, 1:1, 4:3, 3:4, or 21:9 (got ${cleanRatio}; 9:21 is not supported).`
+      );
+    }
     const uniqueRefs = [...new Set(refs)];
     const uniqueVideos = [...new Set(videos)];
     const uniqueAudios = [...new Set(audios)];
@@ -219,6 +225,11 @@ export function buildVideoPayload({
     if (lastFrame && !firstFrame) {
       throw new Error("Meta Muse Video 2.0 (muse-video-2) requires image_url (first_frame) when last_frame_url is set.");
     }
+    if (lastFrame && generate_audio === false) {
+      throw new Error(
+        "Meta Muse Video 2.0 (muse-video-2) requires generate_audio=true when last_frame_url is set (silent first+last frame is not supported). Set generate_audio=true or omit it."
+      );
+    }
     if (uniqueRefs.length > 20) {
       throw new Error("Meta Muse Video 2.0 (muse-video-2) supports at most 20 reference images.");
     }
@@ -231,8 +242,12 @@ export function buildVideoPayload({
     payload.duration = duration;
     payload.seconds = String(duration);
     payload.resolution = "720P";
-    if (cleanRatio) payload.aspect_ratio = cleanRatio;
-    if (typeof generate_audio === "boolean") payload.generate_audio = generate_audio;
+    if (cleanRatio && cleanRatio.toLowerCase() !== "adaptive") payload.aspect_ratio = cleanRatio;
+    if (typeof generate_audio === "boolean") {
+      payload.generate_audio = generate_audio;
+    } else if (lastFrame) {
+      payload.generate_audio = true;
+    }
     if (firstFrame) payload.first_frame = firstFrame;
     if (lastFrame) payload.last_frame = lastFrame;
     if (uniqueRefs.length > 0) payload.images = uniqueRefs;
@@ -386,36 +401,66 @@ export function buildVideoPayload({
   }
 
   if (isHappyWan) {
-    for (const candidate of [firstFrame, lastFrame, ...refs, ...videos, ...audios]) {
+    if (!Number.isInteger(duration) || duration < 4 || duration > 45) {
+      throw new Error(
+        "HappyWan (happywan) requires an integer duration between 4 and 45 seconds (auto/-1 is not supported)."
+      );
+    }
+    const normRes = effectiveRes.toUpperCase();
+    if (!["480P", "720P", "1080P"].includes(normRes)) {
+      throw new Error(`HappyWan (happywan) supports 480P, 720P, or 1080P resolution only (got ${effectiveRes}).`);
+    }
+    if (lastFrame && !firstFrame) {
+      throw new Error("HappyWan (happywan) requires image_url (first_frame) whenever last_frame_url is provided.");
+    }
+    const uniqueRefs = [...new Set(refs)];
+    for (const candidate of [firstFrame, lastFrame, ...uniqueRefs, ...videos, ...audios]) {
       if (candidate && !/^https:\/\//i.test(candidate)) {
         throw new Error(
           "HappyWan (happywan) requires public https:// media URLs (inline data: URIs and non-HTTPS URLs are not supported)."
         );
       }
     }
-    if ((firstFrame || lastFrame) && (videos.length > 0 || audios.length > 0)) {
-      throw new Error("HappyWan cannot mix image_url/last_frame_url with reference video_urls or audio_urls.");
-    }
-    if (refs.length > 50) {
+    const frameSet = new Set([firstFrame, lastFrame].filter(Boolean));
+    if (frameSet.size > 0) {
+      if (videos.length > 0 || audios.length > 0) {
+        throw new Error("HappyWan cannot mix image_url/last_frame_url with reference video_urls or audio_urls.");
+      }
+      const extraRefs = uniqueRefs.filter((u) => !frameSet.has(u));
+      if (extraRefs.length > 0) {
+        throw new Error(
+          "HappyWan cannot mix image_url/last_frame_url with different reference_images URLs. Use either first/last frames OR reference_images."
+        );
+      }
+    } else if (uniqueRefs.length > 50) {
       throw new Error("HappyWan (happywan) supports at most 50 reference images.");
     }
-    if (duration !== 0) {
-      payload.duration = duration;
-      payload.seconds = String(duration);
-    }
-    payload.resolution = effectiveRes.toUpperCase();
+    payload.duration = duration;
+    payload.seconds = String(duration);
+    payload.resolution = normRes;
     if (cleanRatio) payload.ratio = cleanRatio;
     if (typeof generate_audio === "boolean") payload.audio = generate_audio;
     payload.output_format = "mp4";
     if (firstFrame) payload.first_frame = firstFrame;
     if (lastFrame) payload.last_frame = lastFrame;
-    if (refs.length > 0) payload.reference_images = refs;
-    if (videos.length > 0) payload.videos = videos;
-    if (audios.length > 0) payload.audios = audios;
+    if (frameSet.size === 0) {
+      if (uniqueRefs.length > 0) payload.reference_images = uniqueRefs;
+      if (videos.length > 0) payload.videos = videos;
+      if (audios.length > 0) payload.audios = audios;
+    }
     return payload;
   }
 
   if (isSeedance) {
+    const maxDur = lower.includes("1.5") || lower.includes("1.0") ? 12 : lower.includes("2.0") ? 15 : 30;
+    if (!Number.isInteger(duration) || (duration !== -1 && (duration < 4 || duration > maxDur))) {
+      throw new Error(
+        `${cleanModel} requires an integer duration between 4 and ${maxDur} seconds (or -1 for auto).`
+      );
+    }
+    if (lastFrame && !firstFrame) {
+      throw new Error(`${cleanModel} requires image_url (first_frame) whenever last_frame_url is provided.`);
+    }
     for (const candidate of [...videos, ...audios]) {
       if (candidate && !/^https:\/\//i.test(candidate)) {
         throw new Error(`${cleanModel} requires public https:// reference video/audio URLs.`);
@@ -433,10 +478,8 @@ export function buildVideoPayload({
       throw new Error(`${cleanModel} supports at most 3 reference audios.`);
     }
     const normRes = effectiveRes.toLowerCase();
-    if (duration > 0 || duration === -1) {
-      payload.duration = duration;
-      payload.seconds = String(duration);
-    }
+    payload.duration = duration;
+    payload.seconds = String(duration);
     payload.resolution = normRes;
     const meta = { resolution: normRes };
     if (cleanRatio) {
@@ -447,21 +490,27 @@ export function buildVideoPayload({
       payload.generate_audio = generate_audio;
       meta.generate_audio = generate_audio;
     }
+    // Never send input_reference alongside metadata.content or multi-image arrays.
     if (lastFrame) {
-      const content = [];
-      if (firstFrame) {
-        payload.input_reference = firstFrame;
-        content.push({ type: "image_url", image_url: { url: firstFrame }, role: "first_frame" });
-      }
-      content.push({ type: "image_url", image_url: { url: lastFrame }, role: "last_frame" });
-      for (const url of refs) {
-        content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+      const content = [
+        { type: "image_url", image_url: { url: firstFrame }, role: "first_frame" },
+        { type: "image_url", image_url: { url: lastFrame }, role: "last_frame" },
+      ];
+      const frameUrls = new Set([firstFrame, lastFrame]);
+      for (const url of [...new Set(refs)]) {
+        if (!frameUrls.has(url)) {
+          content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+        }
       }
       meta.content = content;
     } else if (firstFrame || refs.length > 0) {
       const allImgs = [...new Set([firstFrame, ...refs].filter(Boolean))];
-      payload.input_reference = allImgs[0];
-      payload.images = allImgs;
+      if (allImgs.length === 1) {
+        payload.input_reference = allImgs[0];
+        payload.images = allImgs;
+      } else if (allImgs.length > 1) {
+        payload.images = allImgs;
+      }
     }
     if (videos.length > 0) {
       payload.videos = videos;
@@ -480,21 +529,30 @@ export function buildVideoPayload({
   }
 
   if (isMiniMaxH3) {
+    const isH3Max = lower.includes("h3-max") || lower.includes("h3_max");
+    const maxDur = isH3Max ? 30 : 15;
+    if (!Number.isInteger(duration) || duration < 4 || duration > maxDur) {
+      throw new Error(`${cleanModel} requires an integer duration between 4 and ${maxDur} seconds.`);
+    }
+    const normRes = effectiveRes.toUpperCase();
+    const allowedH3Res = isH3Max ? ["768P", "1080P", "2K", "4K"] : ["768P", "1080P", "2K"];
+    if (!allowedH3Res.includes(normRes)) {
+      const hint = !isH3Max && normRes === "4K" ? " (use MiniMax-H3-Max for 4K)" : "";
+      throw new Error(`${cleanModel} supports ${allowedH3Res.join(", ")} resolution only${hint} (got ${effectiveRes}).`);
+    }
     for (const candidate of [...videos, ...audios]) {
       if (candidate && !/^https:\/\//i.test(candidate)) {
         throw new Error(`${cleanModel} requires public https:// reference video/audio URLs.`);
       }
     }
-    if (lower !== "minimax-h3-max" && videos.length > 0) {
+    if (!isH3Max && videos.length > 0) {
       throw new Error(
         "MiniMax-H3 does not support reference video_urls (use MiniMax-H3-Max for reference video input)."
       );
     }
-    if (duration > 0) {
-      payload.duration = duration;
-      payload.seconds = String(duration);
-    }
-    payload.resolution = effectiveRes.toUpperCase();
+    payload.duration = duration;
+    payload.seconds = String(duration);
+    payload.resolution = normRes;
     const meta = {};
     if (cleanRatio) {
       payload.ratio = cleanRatio;
@@ -667,20 +725,36 @@ export function buildImagePayload({
 
   if (lower === "midjourney-imagine-v7") {
     const badFlags = ["--hd", "--cref", "--stop"].filter((flag) =>
-      new RegExp(`(?:^|\\s)${flag.replace("-", "\\-")}(?:\\s|$)`, "i").test(cleanPrompt)
+      new RegExp(`(?:^|[\\s,;])${flag.replace("-", "\\-")}(?:=[^\\s,;]+)?(?:$|[\\s,;])`, "i").test(cleanPrompt)
     );
     if (resolution && resolution.trim().toUpperCase() === "2K" && !badFlags.includes("--hd")) {
       badFlags.push("--hd (resolution=2K)");
     }
     if (badFlags.length > 0) {
       throw new Error(
-        `midjourney-imagine-v7 does not support ${badFlags.join(", ")} (HTTP 400 at $0 charge). Remove unsupported flags/2K resolution or switch to midjourney-imagine-v8.2.`
+        `midjourney-imagine-v7 does not support ${badFlags.join(", ")} (HTTP 400 at $0 charge). Remove unsupported flags/2K resolution or switch to midjourney-imagine-v9 or midjourney-imagine-v8.2.`
       );
     }
   }
+  if (lower === "midjourney-imagine-v9") {
+    if (Number(n) !== 1) {
+      throw new Error("midjourney-imagine-v9 returns 1 standalone artwork per call (n>1 is not supported; use n=1).");
+    }
+    const normRes = String(resolution || "").trim().toUpperCase();
+    const sizeMatch = /^\s*(\d{3,5})\s*[xX*×]\s*(\d{3,5})\s*$/.exec(String(size || ""));
+    const sizeOver2k = sizeMatch && (Number(sizeMatch[1]) > 2560 || Number(sizeMatch[2]) > 2560);
+    if (normRes === "4K" || /(?:^|[\s,;])--(?:4k|uhd)(?:=[^\s,;]+)?(?:$|[\s,;])/i.test(cleanPrompt) || sizeOver2k) {
+      throw new Error(
+        "midjourney-imagine-v9 supports 1K (default) and 2K (--hd) only; 4K / >2560px output is not supported."
+      );
+    }
+  }
+  if (isSyncMj && referenceImages.length > 1) {
+    throw new Error(`${cleanModel} supports at most 1 reference image URL.`);
+  }
   if (isAsyncMj && referenceImages.length > 0) {
     throw new Error(
-      `Async ${cleanModel} (/generations) does not support reference images. Switch to midjourney-imagine-v8.2 for image/style references.`
+      `Async ${cleanModel} (/generations) does not support reference images. Switch to midjourney-imagine-v9 or midjourney-imagine-v8.2 for image/style references.`
     );
   }
   if (isSeedream && Number(n) !== 1) {
@@ -699,7 +773,7 @@ export function buildImagePayload({
     const cleanAr = aspect_ratio && aspect_ratio.trim() && aspect_ratio.trim().toLowerCase() !== "auto"
       ? aspect_ratio.trim()
       : "";
-    if (cleanAr && !/(?:^|\s)--(?:ar|aspect)\b/i.test(effectivePrompt)) {
+    if (cleanAr && !/(?:^|[\s,;])--(?:ar|aspect)(?:=[^\s,;]+)?(?:$|[\s,;])/i.test(effectivePrompt)) {
       effectivePrompt = `${effectivePrompt} --ar ${cleanAr}`;
     }
     if (
@@ -707,7 +781,7 @@ export function buildImagePayload({
       lower !== "midjourney-imagine-v7" &&
       resolution &&
       resolution.trim().toUpperCase() === "2K" &&
-      !/(?:^|\s)--hd\b/i.test(effectivePrompt)
+      !/(?:^|[\s,;])--hd(?:=[^\s,;]+)?(?:$|[\s,;])/i.test(effectivePrompt)
     ) {
       effectivePrompt = `${effectivePrompt} --hd`;
     }
@@ -800,7 +874,7 @@ export function createServer() {
   // 1. Live Pricing & Catalog Lookup (no API key required — auto-discovers every new model)
   server.tool(
     "modelpop_list_models",
-    "List all currently enabled frontier text, image, and video models (including Meta Muse Video 2.0 / muse-video-2, Claude Fable 5.2 / Opus 5.6 / Sonnet 5.6, GPT-6.3 Astra, Seedance 2.6 / 2.6-Flash, Kling 4.5 Preview, Sand AI Magi-2, HappyWan / Wan 4, Seedance 2.5, MiniMax-H3, Nano Banana 3, GPT Image 2.6, and all newly added models) with live pricing metadata from ModelPop AI (https://modelpop.dev/api/pricing). Does not require an API key.",
+    "List all currently enabled frontier text, image, and video models (including Midjourney V9 / midjourney-imagine-v9, Meta Muse Video 2.0 / muse-video-2, Claude Fable 5.2 / Opus 5.6 / Sonnet 5.6, GPT-6.3 Astra, Seedance 2.6 / 2.6-Flash, Kling 4.5 Preview, Sand AI Magi-2, HappyWan / Wan 4, Seedance 2.5, MiniMax-H3, Nano Banana 3, GPT Image 2.6, and all newly added models) with live pricing metadata from ModelPop AI (https://modelpop.dev/api/pricing). Does not require an API key.",
     {
       query: z
         .string()
@@ -861,13 +935,13 @@ export function createServer() {
   // 2. General Image Generation (dynamic — supports all current & future image models)
   server.tool(
     "modelpop_generate_image",
-    "Generate or edit images via ModelPop AI (/v1/images/generations & /v1/images/edits) using ANY enabled image model returned by modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Supports single (`image`) or multi-image (`images[]`, up to 14 refs) editing. Failed jobs automatically incur $0 charge.",
+    "Generate or edit images via ModelPop AI (/v1/images/generations & /v1/images/edits) using ANY enabled image model returned by modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v9', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', or newly added image models). Supports single (`image`) or multi-image (`images[]`, up to 14 refs; sync Midjourney max 1 ref) editing. Failed jobs automatically incur $0 charge.",
     {
       model: z
         .string()
         .min(1)
         .default("gpt-image-2.6-flare")
-        .describe("Any enabled image model ID from modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v8.2')."),
+        .describe("Any enabled image model ID from modelpop_list_models (e.g. 'nano-banana-3', 'gpt-image-2.6-flare', 'nano-banana-pro', 'nano-banana-2.1', 'Seedream5.5', 'midjourney-imagine-v9', 'midjourney-imagine-v8.2')."),
       prompt: z.string().min(1).describe("Detailed visual prompt."),
       size: z
         .string()
@@ -942,13 +1016,13 @@ export function createServer() {
   // 3. Dedicated Midjourney REST (No Discord)
   server.tool(
     "modelpop_midjourney_imagine",
-    "Call Midjourney over REST without Discord via ModelPop AI. Supports sync 'midjourney-imagine-v8.2' (4 separate HD images, add '--hd' for native 2K), sync 'midjourney-imagine-v7', async 'midjourney-imagine' (4-image grid), or any future Midjourney model ID.",
+    "Call Midjourney over REST without Discord via ModelPop AI. Supports sync 'midjourney-imagine-v9' (1 standalone artwork, --thinking/$0, --hd 2K), sync 'midjourney-imagine-v8.2' (4 separate HD images, add '--hd' for native 2K), sync 'midjourney-imagine-v7', async 'midjourney-imagine' (4-image grid), or any future Midjourney model ID.",
     {
       model: z
         .string()
         .min(1)
-        .default("midjourney-imagine-v8.2")
-        .describe("Midjourney model ID (e.g. 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', 'midjourney-imagine')."),
+        .default("midjourney-imagine-v9")
+        .describe("Midjourney model ID (e.g. 'midjourney-imagine-v9', 'midjourney-imagine-v8.2', 'midjourney-imagine-v7', 'midjourney-imagine')."),
       prompt: z
         .string()
         .min(1)
@@ -1005,7 +1079,7 @@ export function createServer() {
   // 4. Unified Async Video Generation (dynamic — supports HappyWan, Seedance, MiniMax H3, Wan 3.0, Grok & all future video models!)
   server.tool(
     "modelpop_generate_video",
-    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'muse-video-2' (Meta Muse Video 2.0, 720P $0.032/s, 4-30s, toggleable audio, up to 20 imgs / 5 videos / 5 audios $0 extra, ~2-6 min async queue), 'seedance-2.6' (720p/1080p/4K, 4-30s + full Omni-Ref video_urls), 'seedance-2.6-flash' (720p/1080p, 4-30s + full Omni-Ref video_urls), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 2-45s or -1 auto, native audio, video_urls/audio_urls), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3', 'MiniMax-H3-Max', 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Async render queue note: muse-video-2 (~2-6 min), seedance-2.6 / 2.6-flash, and kling-4.5-preview (~5-15 min) run on async production queues — poll with modelpop_get_generation_task every 15-30s (timeout >= 20 min) and do NOT duplicate-submit while status is queued/in_progress. Failed tasks automatically incur $0 charge.",
+    "Submit an async AI video generation task on ModelPop AI (POST /v1/videos) using ANY enabled video model from modelpop_list_models — including 'muse-video-2' (Meta Muse Video 2.0, 720P $0.032/s, 4-30s, toggleable audio / required true on first+last frame, up to 20 imgs / 5 videos / 5 audios $0 extra, ~2-6 min async queue), 'seedance-2.6' (720p/1080p/4K, 4-30s + full Omni-Ref video_urls), 'seedance-2.6-flash' (720p/1080p, 4-30s + full Omni-Ref video_urls), 'kling-4.5-preview' (1080P, 4-45s, native audio), 'magi-2' (1080P, 4-30s), 'happywan' (Alibaba Wan 4, 4-45s, native audio, video_urls/audio_urls), 'seedance-2.5', 'seedance-2.5-cn', 'seedance-2.5-flash', 'seedance-2.0', 'MiniMax-H3' (768P/1080P/2K, 4-15s), 'MiniMax-H3-Max' (up to 4K, 4-30s), 'wan3.0-video', 'wan3.0-video-prime', 'grok-imagine-video-1.5', and any newly launched video model. Async render queue note: muse-video-2 (~2-6 min), seedance-2.6 / 2.6-flash, and kling-4.5-preview (~5-15 min) run on async production queues — poll with modelpop_get_generation_task every 15-30s (timeout >= 20 min) and do NOT duplicate-submit while status is queued/in_progress. Failed tasks automatically incur $0 charge.",
     {
       model: z
         .string()
@@ -1016,11 +1090,11 @@ export function createServer() {
       duration: z
         .number()
         .int()
-        .refine((v) => v === -1 || (v >= 2 && v <= 45), {
-          message: "Duration must be an integer between 2 and 45 seconds (or -1 for HappyWan smart auto duration).",
+        .refine((v) => v === -1 || (v >= 1 && v <= 45), {
+          message: "Duration must be an integer between 1 and 45 seconds (or -1 for Seedance / Wan 3.0 auto duration).",
         })
         .default(5)
-        .describe("Clip duration in seconds (Meta Muse Video 2.0 / Seedance 2.6 / 2.6-Flash / Magi-2: 4-30 integer, no -1; Kling 4.5 Preview: 4-45 integer; HappyWan: 2-45 or -1 auto; Seedance 2.5 / Wan 3.0 / MiniMax-H3: 4-30; Grok 1.5: 3-15)."),
+        .describe("Clip duration in seconds (Meta Muse Video 2.0 / Seedance 2.6 / 2.6-Flash / Magi-2: 4-30 integer; Kling 4.5 Preview & HappyWan: 4-45 integer; Seedance 2.5: 4-30 or -1 auto; Seedance 2.0: 4-15 or -1 auto; MiniMax-H3: 4-15; MiniMax-H3-Max: 4-30; Wan 3.0: 2-30; Grok 1.5: 1-15)."),
       resolution: z
         .string()
         .optional()
@@ -1081,7 +1155,7 @@ export function createServer() {
       generate_audio: z
         .boolean()
         .optional()
-        .describe("Optional native audio toggle where supported (toggleable true/false on Meta Muse Video 2.0 / muse-video-2, Magi-2, HappyWan; always on for Seedance 2.6 & Kling 4.5 Preview)."),
+        .describe("Optional native audio toggle where supported (toggleable true/false on Meta Muse Video 2.0 / muse-video-2 [required true when last_frame_url is set], Magi-2, HappyWan; always on for Seedance 2.6 & Kling 4.5 Preview)."),
     },
     {
       title: "Submit Async Video Generation Task",

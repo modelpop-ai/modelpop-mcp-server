@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import http from "node:http";
@@ -25,7 +26,8 @@ test("extractReadableDescription unpacks localized JSON maps cleanly", () => {
   assert.equal(extractReadableDescription(""), "");
 });
 
-test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rejects data URI", () => {
+test("buildVideoPayload supports happywan 4-45s, first/last frame vs ref-mix guards & rejects data URI", () => {
+  // 1) Valid 4..45s first+last frame (repeating same frame URL in reference_images is normalized cleanly)
   const p = buildVideoPayload({
     model: "happywan",
     prompt: "Cinematic drone over snow peaks",
@@ -34,7 +36,7 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
     aspect_ratio: "16:9",
     image_url: "https://example.com/start.png",
     last_frame_url: "https://example.com/end.png",
-    reference_images: ["https://example.com/ref1.png"],
+    reference_images: ["https://example.com/start.png"],
     generate_audio: true,
   });
   assert.equal(p.model, "happywan");
@@ -46,13 +48,40 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
   assert.equal(p.output_format, "mp4");
   assert.equal(p.first_frame, "https://example.com/start.png");
   assert.equal(p.last_frame, "https://example.com/end.png");
-  assert.deepEqual(p.reference_images, ["https://example.com/ref1.png"]);
+  assert.equal(p.reference_images, undefined);
   assert.equal(p.image_url, undefined);
 
-  const autoDur = buildVideoPayload({ model: "happywan", prompt: "Auto clip", duration: -1 });
-  assert.equal(autoDur.duration, -1);
-  assert.equal(autoDur.resolution, "720P");
+  // 2) Valid reference_images without frames
+  const hwRefs = buildVideoPayload({
+    model: "happywan",
+    prompt: "Reference clip",
+    duration: 45,
+    reference_images: ["https://example.com/ref1.png", "https://example.com/ref2.png"],
+  });
+  assert.equal(hwRefs.duration, 45);
+  assert.equal(hwRefs.resolution, "720P");
+  assert.deepEqual(hwRefs.reference_images, ["https://example.com/ref1.png", "https://example.com/ref2.png"]);
 
+  // 3) Rejects duration outside 4..45 (incl. -1, 2, 3, 46), invalid resolution, orphan last_frame, frame+different-ref mix, data URI
+  for (const badDur of [-1, 0, 2, 3, 46]) {
+    assert.throws(() => buildVideoPayload({ model: "happywan", prompt: "Bad dur", duration: badDur }), /4 and 45/i);
+  }
+  assert.throws(() => buildVideoPayload({ model: "happywan", prompt: "Bad res", duration: 5, resolution: "4K" }), /480P, 720P, or 1080P/i);
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "happywan",
+        prompt: "Mix different ref",
+        duration: 5,
+        image_url: "https://example.com/start.png",
+        reference_images: ["https://example.com/other.png"],
+      }),
+    /different reference_images/i
+  );
+  assert.throws(
+    () => buildVideoPayload({ model: "happywan", prompt: "Orphan", duration: 5, last_frame_url: "https://example.com/end.png" }),
+    /first_frame/i
+  );
   assert.throws(
     () => buildVideoPayload({ model: "happywan", prompt: "Bad", image_url: "data:image/png;base64,AAAA" }),
     /public https:\/\//i
@@ -133,8 +162,8 @@ test("buildVideoPayload supports happywan 2-45s, -1 auto, first/last frame & rej
 });
 
 test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 & future contracts", () => {
-  // 1) Seedance single first_frame & multi-ref emit input_reference + images WITHOUT metadata.content;
-  //    two-frame transitions (first + last frame) emit metadata.content roles.
+  // 1) Seedance: single first_frame uses input_reference+images (no metadata.content),
+  //    multi-ref uses images[] ONLY (no input_reference truncation), two-frame uses metadata.content ONLY (no input_reference duplication).
   const sdSingle = buildVideoPayload({
     model: "seedance-2.5-cn",
     prompt: "Cyberpunk rain",
@@ -153,6 +182,17 @@ test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 &
   assert.deepEqual(sdSingle.images, ["https://example.com/f1.png"]);
   assert.equal(sdSingle.metadata.content, undefined);
 
+  const sdMulti = buildVideoPayload({
+    model: "seedance-2.5",
+    prompt: "Two subjects",
+    duration: 5,
+    resolution: "720p",
+    reference_images: ["https://example.com/r1.png", "https://example.com/r2.png"],
+  });
+  assert.equal(sdMulti.input_reference, undefined);
+  assert.deepEqual(sdMulti.images, ["https://example.com/r1.png", "https://example.com/r2.png"]);
+  assert.equal(sdMulti.metadata.content, undefined);
+
   const sdTwoFrame = buildVideoPayload({
     model: "seedance-2.5-flash",
     prompt: "Dawn to night",
@@ -162,43 +202,56 @@ test("buildVideoPayload enforces exact Seedance, MiniMax-H3, Wan 3.0, Grok 1.5 &
     image_url: "https://example.com/f1.png",
     last_frame_url: "https://example.com/f2.png",
   });
-  assert.equal(sdTwoFrame.input_reference, "https://example.com/f1.png");
+  assert.equal(sdTwoFrame.input_reference, undefined);
   assert.equal(sdTwoFrame.images, undefined);
   assert.equal(sdTwoFrame.metadata.ratio, "adaptive");
   assert.deepEqual(sdTwoFrame.metadata.content, [
     { type: "image_url", image_url: { url: "https://example.com/f1.png" }, role: "first_frame" },
     { type: "image_url", image_url: { url: "https://example.com/f2.png" }, role: "last_frame" },
   ]);
+  for (const badDur of [-2, 0, 1, 2, 3, 31]) {
+    assert.throws(() => buildVideoPayload({ model: "seedance-2.5", prompt: "x", duration: badDur }), /4 and 30/i);
+  }
+  assert.throws(() => buildVideoPayload({ model: "seedance-2.0", prompt: "x", duration: 16 }), /4 and 15/i);
+  assert.throws(() => buildVideoPayload({ model: "seedance-2.5", prompt: "orphan", last_frame_url: "https://example.com/f2.png" }), /first_frame/i);
 
-  // 2) MiniMax-H3 mirrors ratio into metadata.ratio, never duplicates first frame, and caps total at 9
+  // 2) MiniMax-H3 mirrors ratio into metadata.ratio, disables 4K on standard H3, enforces >=4s, never duplicates first frame, caps at 9
   const h3Single = buildVideoPayload({
     model: "MiniMax-H3",
     prompt: "Ocean waves",
     duration: 10,
     aspect_ratio: "16:9",
-    image_url: "https://example.com/a.png",
+    image_url: { url: "https://example.com/a.png" },
   });
   assert.equal(h3Single.resolution, "768P");
   assert.equal(h3Single.ratio, "16:9");
   assert.equal(h3Single.metadata.ratio, "16:9");
   assert.equal(h3Single.input_reference, "https://example.com/a.png");
   assert.equal(h3Single.metadata.content, undefined);
+  assert.throws(() => buildVideoPayload({ model: "MiniMax-H3", prompt: "no 4k", duration: 5, resolution: "4K" }), /MiniMax-H3-Max/i);
+  for (const badDur of [-1, 0, 1, 2, 3, 16]) {
+    assert.throws(() => buildVideoPayload({ model: "MiniMax-H3", prompt: "bad dur", duration: badDur }), /4 and 15/i);
+  }
 
   const h3Multi = buildVideoPayload({
     model: "MiniMax-H3-Max",
     prompt: "Ocean waves",
-    duration: 6,
-    resolution: "1080p",
+    duration: 30,
+    resolution: "4K",
     aspect_ratio: "9:16",
     image_url: "https://example.com/start.png",
     last_frame_url: "https://example.com/end.png",
     reference_images: Array.from({ length: 9 }, (_, i) => `https://example.com/r${i}.png`),
   });
+  assert.equal(h3Multi.resolution, "4K");
+  assert.equal(h3Multi.duration, 30);
   assert.equal(h3Multi.input_reference, undefined);
   assert.equal(h3Multi.metadata.ratio, "9:16");
   assert.equal(h3Multi.metadata.content.length, 9);
   assert.equal(h3Multi.metadata.content[0].role, "first_frame");
   assert.equal(h3Multi.metadata.content[1].role, "last_frame");
+  assert.throws(() => buildVideoPayload({ model: "MiniMax-H3-Max", prompt: "bad dur", duration: 3 }), /4 and 30/i);
+  assert.throws(() => buildVideoPayload({ model: "MiniMax-H3-Max", prompt: "bad dur", duration: 31 }), /4 and 30/i);
 
   // 3) Grok 1.5 reference_images never duplicates image #1, omits adaptive, rejects 1080p refs
   const grokRef = buildVideoPayload({
@@ -407,6 +460,25 @@ test("buildImagePayload enforces Seedream size/n=1, unified clarity /edits, and 
     () => buildImagePayload({ model: "midjourney-imagine-fast", prompt: "forest", image: "https://example.com/r.png" }),
     /does not support reference images/i
   );
+
+  // Midjourney V9: 1K default, 2K --hd (without duplicating --hd=true), rejects 4K / --4k / >2560px / n>1 / >1 ref
+  const mjV9 = buildImagePayload({
+    model: "midjourney-imagine-v9",
+    prompt: "alpine pavilion --hd=true",
+    resolution: "2K",
+    image: "https://example.com/ref.png",
+    n: 1,
+  });
+  assert.equal(mjV9.body.prompt, "alpine pavilion --hd=true");
+  assert.equal(mjV9.body.image, "https://example.com/ref.png");
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", n: 2 }), /n>1/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", resolution: "4K" }), /4K/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat --4k" }), /4K/);
+  assert.throws(() => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", size: "4096x4096" }), /2560/);
+  assert.throws(
+    () => buildImagePayload({ model: "midjourney-imagine-v9", prompt: "cat", images: ["https://example.com/1.png", "https://example.com/2.png"] }),
+    /at most 1 reference/i
+  );
 });
 
 test("MCP stdio server exposes dynamic tools and discovers happywan + endpoints from /api/pricing", async () => {
@@ -571,6 +643,36 @@ test("buildVideoPayload supports muse-video-2 (720P, 4-30s, first/last frame, 20
     () => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, audio_urls: Array.from({ length: 6 }, (_, i) => `https://example.com/${i}.mp3`) }),
     /5 reference audios/
   );
+  // Muse Video 2.0 rejects 9:21, rejects generate_audio=false with last_frame_url, and auto-locks generate_audio=true when omitted
+  assert.throws(() => buildVideoPayload({ model: "muse-video-2", prompt: "x", duration: 5, aspect_ratio: "9:21" }), /9:21/);
+  assert.throws(
+    () =>
+      buildVideoPayload({
+        model: "muse-video-2",
+        prompt: "x",
+        duration: 5,
+        image_url: "https://example.com/start.png",
+        last_frame_url: "https://example.com/end.png",
+        generate_audio: false,
+      }),
+    /generate_audio=true/i
+  );
+  const museFlfAuto = buildVideoPayload({
+    model: "muse-video-2",
+    prompt: "x",
+    duration: 5,
+    image_url: "https://example.com/start.png",
+    last_frame_url: "https://example.com/end.png",
+  });
+  assert.equal(museFlfAuto.generate_audio, true);
+
+  // Verify package.json and server.json version & Official MCP Registry <=100 char description parity
+  const pkgJson = JSON.parse(readFileSync(path.resolve(__dirname, "../package.json"), "utf8"));
+  const srvJson = JSON.parse(readFileSync(path.resolve(__dirname, "../server.json"), "utf8"));
+  assert.equal(pkgJson.version, SERVER_VERSION);
+  assert.equal(srvJson.version, SERVER_VERSION);
+  assert.equal(srvJson.packages[0].version, SERVER_VERSION);
+  assert.ok(srvJson.description.length <= 100, `server.json description exceeds 100 chars (${srvJson.description.length})`);
 });
 
 test("buildVideoPayload zero-silent-drop video_urls/audio_urls parity with Hosted /mcp (dfb296f)", () => {
@@ -873,14 +975,21 @@ test("MCP stdio tools/call enforces zero-silent-drop forwarding and $0 boundary 
       tc.check(receivedBodies[receivedBodies.length - 1]);
     }
 
-    // 7 boundary rejections over real stdio JSON-RPC MUST return isError:true and NEVER hit /v1/videos!
+    // Boundary rejections over real stdio JSON-RPC MUST return isError:true and NEVER hit /v1/videos!
     const rejectCases = [
       { model: "MiniMax-H3", prompt: "no v2v", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "MiniMax-H3", prompt: "no 4k", duration: 5, resolution: "4K" },
+      { model: "MiniMax-H3", prompt: "too short", duration: 3 },
       { model: "grok-imagine-video-1.5", prompt: "no v2v", video_urls: ["https://example.com/v1.mp4"] },
       { model: "grok-imagine-video-1.5", prompt: "no a2v", audio_urls: ["https://example.com/a1.mp3"] },
       { model: "happywan", prompt: "mix", image_url: "https://example.com/f1.png", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "happywan", prompt: "mix diff ref", duration: 5, image_url: "https://example.com/f1.png", reference_images: ["https://example.com/other.png"] },
+      { model: "happywan", prompt: "too short", duration: 2 },
+      { model: "muse-video-2", prompt: "no 9:21", duration: 5, aspect_ratio: "9:21" },
+      { model: "muse-video-2", prompt: "flf silent", duration: 5, image_url: "https://example.com/f1.png", last_frame_url: "https://example.com/f2.png", generate_audio: false },
       { model: "wan3.0-video", prompt: "mix", image_url: "https://example.com/f1.png", video_urls: ["https://example.com/v1.mp4"] },
       { model: "seedance-2.5", prompt: "mix flf", image_url: "https://example.com/f1.png", last_frame_url: "https://example.com/f2.png", video_urls: ["https://example.com/v1.mp4"] },
+      { model: "seedance-2.5", prompt: "too short", duration: 3 },
       { model: "kling-4.5-preview", prompt: "no videos alias", videos: ["https://example.com/v1.mp4"] },
     ];
 
